@@ -40,11 +40,18 @@ def sh(*cmd, check=False):
     return r
 
 
-def gh(*args):
-    r = subprocess.run(["gh", "api", *args], cwd=ROOT, capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(r.stderr.strip()[-800:] or r.stdout.strip()[-800:])
-    return json.loads(r.stdout) if r.stdout.strip() else None
+def gh(*args, retries=4, wait=20):
+    """gh api；服务端 5xx（502/503/504）退避重试，别的错误立即抛。"""
+    for i in range(retries + 1):
+        r = subprocess.run(["gh", "api", *args], cwd=ROOT, capture_output=True, text=True)
+        if not r.returncode:
+            return json.loads(r.stdout) if r.stdout.strip() else None
+        err = r.stderr.strip()[-800:] or r.stdout.strip()[-800:]
+        if i < retries and re.search(r"HTTP 5\d\d", err):
+            print(f"ⓘ gh api 服务端 5xx，{wait * (i + 1)} 秒后重试（{i + 1}/{retries}）：{err[-120:]}")
+            time.sleep(wait * (i + 1))
+            continue
+        raise RuntimeError(err)
 
 
 
@@ -162,8 +169,15 @@ def main() -> int:
         gh("-X", "PUT", f"repos/{REPO}/pulls/{n}/merge", "-f", "merge_method=merge", "-f", f"sha={head}",
            "-f", f"commit_title=每日合并 dev→main（{today}） (#{n})")
     except RuntimeError as e:
-        print(f"✗ 合并失败：{e}")
-        return 1
+        # 5xx 时服务端可能其实已合上（12-02 就是 502 但 PR 已合）：重试后再查一次 PR 状态
+        try:
+            merged = bool((gh(f"repos/{REPO}/pulls/{n}") or {}).get("merged"))
+        except RuntimeError:
+            merged = False
+        if not merged:
+            print(f"✗ 合并失败：{e}")
+            return 1
+        print(f"ⓘ 合并请求报错但 PR #{n} 实际已合并：{str(e)[-120:]}")
     print(f"✓ PR #{n} 已合并进 main")
     # dev 快进到 main 的合并提交，明天从同一点起（不快进也行，明天第 2 步会把 main 合回来，只是多一个空合并）
     sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")

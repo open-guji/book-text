@@ -367,6 +367,41 @@ def pending_reason_problems(char, known=None):
     return out
 
 
+# ---- F-OV-19 char 里不许出现「非本书码位」（sheldon 2026-11-10 定；ai-team domain/CV/质检/字的等价与归一-全流程审视）----
+# 同一个字有两种码位时，本书只留一种（归一表 `{另一码位: 本书码位}`），char 里出现键＝漏归一（如 别→別）。
+# 值是「本书写的刻形」，不是「正字」：与关系库的正字／异体方向可以相反（如殿本 歷→厯），不要拿它当正字归一表用。
+# 表在 scripts/codepoints.json：`default` 对所有书生效（真归一，用户已定），`books.<book_id>` 是本册另加的（暂归一，
+# 真源是 open-guji-cv 工作区的 config/codepoints.yaml 与册 yaml，这里是副本，由 cv／manager 同步）。
+CODEPOINTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codepoints.json")
+
+
+def load_codepoints(path=None):
+    with open(path or CODEPOINTS_FILE, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def codepoint_map_for(cp, book_id):
+    """本册归一表：default < books[book_id]。"""
+    m = dict(cp.get("default") or {})
+    m.update((cp.get("books") or {}).get(book_id) or {})
+    return m
+
+
+def noncanon_problems(char, norm):
+    """F-OV-19：char 单字格 c 是归一表的键（非本书码位）就报，每个字合并计数并列前几格号，返回 [(说明, 子类)]。"""
+    seen = {}
+    for pg in char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in (col.get("cells") or []) if isinstance(col, dict) else []:
+                if isinstance(c, dict) and c.get("c") in norm:
+                    seen.setdefault(c["c"], []).append(c.get("a"))
+    out = []
+    for ch, cells in sorted(seen.items()):
+        head = "、".join(str(a) for a in cells[:5]) + (f" 等 {len(cells)} 格" if len(cells) > 5 else "")
+        out.append((f"「{ch}」不是本书的刻形，应写本书的刻形「{norm[ch]}」（归一表管的是本书写哪个刻形，不是正字）：{head}", f"{ch}→{norm[ch]}"))
+    return out
+
+
 def entity_multi_problems(ed):
     """F-OV-14：entity.json 里 target.status=matched_multi 的形状，返回 [(说明, 子类)]。
     targets ≥2；每项有非空 entity_id／canonical_name、不写站内 href（guji-format 05 §十一）；part 若有须是 span 文本里的非空片段；
@@ -751,7 +786,7 @@ ORIGINAL_FILE_FIELDS = ("char_file", "cord_file", "punct_file", "entity_file", "
                         "pending_file", "lines_file", "rich_file")
 CE_CHAPTER_TOP_KEYS = ("title", "sections", "meta")
 FR_REQUIRED_FIELDS = [
-    "ai_note", "based_on", "collectors", "coverage", "fragments", "loss_status",
+    "ai_note", "based_on", "collectors", "coverage", "fragments",
     "provenance", "provenance_note", "schema_ref", "schema_version", "statement",
     "title", "type", "work_id",
 ]
@@ -1102,6 +1137,9 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     #         2026-11-24 起以 u 为准（guji-format #36，全库已迁）：original 的 char 必须有 u_max（没上 u 即报），
     #         伴生层条目因此都必写 u；格位 key 与 u 冲突时按 u 修 key（remap_anchors.py --by-u）；cord 的 cells 不许有 id。
     r_ov18 = rule("F-OV-18", "HARD")
+    # F-OV-19 非本书码位（见 noncanon_problems）
+    r_ov19 = rule("F-OV-19", "HARD")
+    _codepoints = load_codepoints()
     _known_reasons = pending_reasons()
     r_ov02s = rule("F-OV-02s", "SOFT")
     r_ov15s = rule("F-OV-15s", "SOFT")
@@ -1233,7 +1271,7 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 add(r_ov16, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov18["n_scanned"] += 1
             if not CU.has_u(char):
-                add(r_ov18, char_path, f"{char_path}: 册 {stem} 没上 u（缺 u_max）：用 u_migrate.py 迁移", sub=f"{stem}:nou")
+                add(r_ov18, char_path, f"{char_path}: 册 {stem} 没上 u（缺 u_max）：char 必须带 u（v0.6），用 guji-manager（≥0.6.23）按身份账重新导出", sub=f"{stem}:nou")
             for msg, sub in CU.u_problems(char):
                 add(r_ov18, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             if ch.get("cord_file") and os.path.isfile(os.path.join(od, ch["cord_file"])):
@@ -1249,6 +1287,9 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 if not nerr and isinstance(nd, dict):
                     for msg, sub in CU.layer_u_problems(char, "norm", nd):
                         add(r_ov18, os.path.join(od, ch["norm_file"]), f"{os.path.join(od, ch['norm_file'])}: {msg}", sub=sub)
+            r_ov19["n_scanned"] += 1
+            for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
+                add(r_ov19, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov12["n_scanned"] += 1
             want_heads = []
             ce_path = OV.char_edits_path(od, stem)

@@ -182,7 +182,7 @@ def cmd_uid(a):
     new_char = OV.load_json(char_path)
     old_char = load_old_char(a.old_char, a.vdir, a.chapter)
     if not CU.has_u(old_char):
-        print(f"{a.chapter}：旧版还没上 u（没有 u_max），先用 u_migrate.py 迁移", file=sys.stderr)
+        print(f"{a.chapter}：旧版没有 u（没有 u_max）：全库 char 都应带 u，请查旧版来源，用 guji-manager（≥0.6.23）按身份账重新导出", file=sys.stderr)
         return 2
     merges = {}
     for m in a.merge or []:

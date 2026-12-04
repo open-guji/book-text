@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""單測：gen_luatex.py（book-text original → luatex-cn .tex，GM5 排版研究原型）。
+
+自造一頁：卷題一列、低兩格的正文列帶雙行夾注與人名、續列、提一格抬頭列；
+標點有句號、逗號與分段。查 digital（逐列）與 full（分段）兩種輸出的關鍵命令。
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+import gen_luatex as G  # noqa: E402
+import original_char as C  # noqa: E402
+
+LINES_MD = "<!-- p3 -->\n子夏易傳十一卷\n..內府藏本<舊本題|卜子夏撰>王弼\n..續文\n.國初諸家\n"
+PUNCT = {"punctuations": [
+    {"anchor": "3:1:7", "mark": "", "kind": "break"},
+    {"anchor": "3:2:6", "mark": "，", "kind": "point", "pos": "after"},
+    {"anchor": "3:3:4", "mark": "；", "kind": "point", "pos": "after"},
+    {"anchor": "3:4:5", "mark": "。", "kind": "point", "pos": "after"},
+]}
+ENTITY = {"entities": [
+    {"id": "e1", "type": "people", "anchor": {"start": "3:2:11", "end": "3:3:4"}},
+]}
+
+
+def _layers():
+    char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+    L = G.Layers(char, PUNCT, ENTITY)
+    L.drop_book_brackets = True
+    return char, L
+
+
+class DigitalTest(unittest.TestCase):
+    def test_columns(self):
+        char, L = _layers()
+        self.assertEqual(L.warn, [])
+        tex = G.render_digital(char, L, ncol=9)
+        lines = tex.splitlines()
+        self.assertEqual(lines[0], "% p3")
+        self.assertEqual(lines[1], "子夏易傳十一卷")
+        # 低兩格 → \缩进[2]；夾注右列先讀；只出句讀；跨列人名每列各包一段
+        self.assertTrue(lines[2].startswith(r"\缩进[2]內府藏本，\双列{\右小列{舊本題"), lines[2])
+        self.assertIn(r"\左小列{卜子夏撰}", lines[2])
+        self.assertTrue(lines[2].endswith(r"\专名号{王弼}"), lines[2])
+        self.assertEqual(lines[3], r"\缩进[2]\专名号{續文}；")
+        self.assertEqual(lines[4], r"\缩进[1]國初諸家。")
+        self.assertEqual(len(lines), 1 + 9)           # 一頁補滿 9 列，末頁不出 \换半页
+        self.assertNotIn(r"\换半页", tex)
+
+
+class FullTest(unittest.TestCase):
+    def test_paragraphs(self):
+        char, L = _layers()
+        tex = G.render_full(char, L)
+        self.assertIn("子夏易傳十一卷%", tex)
+        self.assertIn(r"\begin{段落}[indent=2]", tex)
+        # 夾注合成一條；跨列的專名不斷開；提一格的列出 \抬头
+        self.assertIn(r"內府藏本，\夹注{舊本題卜子夏撰}", tex)
+        self.assertIn(r"\专名号{王弼續文}；", tex)
+        self.assertIn(r"\抬头[-1]國初諸家。", tex)
+
+    def test_judou(self):
+        char, L = _layers()
+        tex = G.render_full(char, L, judou=True, entity=False)
+        self.assertIn("王弼續文；", tex)
+
+
+if __name__ == "__main__":
+    unittest.main()

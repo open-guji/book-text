@@ -2,6 +2,7 @@
 
 > 2026-10-15（GUJI-361）起，原 overview `项目进展/古籍文本/` 与 `项目进展/专名识别与链接/` 的长期文档迁入本目录。已过时的历史报告没有迁，需要时从 overview 提交 `af1f3f6f3`（迁移前最后一版）取。
 > 与 `open-guji/guji-format` 的 spec 有重叠的设计稿，**以 guji-format 为准**；本目录的设计稿是背景与来龙去脉。
+> **2026-11-25 起标点、专名、异体一律挂字格永久编号 `u`**（格位 key 只供人读，冲突以 u 为准；不存字下标）。下面早期设计稿里「按格位 key／字下标定位」的写法已过时，以 README「字格永久編號 u」与 guji-format 00 §4.7 为准。
 
 ## design/ 规范与设计
 | 档 | 内容 |
@@ -17,6 +18,8 @@
 | `2026-09-展示格式方案.md`、`展示样张/` | 展示格式（用户已定）与样张 |
 | `2026-09-表格记法方案.md` | `:::table` 表格记法（宋史已上线） |
 | `2026-10-图片格与插图设计.md`、`图片格样例/` | 文本中插入图片：图片格（占一格的图形）与插图块；char `fig`、cord `marks.figure`、新文件 `NNN.fig.json`（GUJI-737，10-23 已评审） |
+| `2026-12-从book-text导出各种格式.md` | 现有导出路子一览（2026-12-04 盘点）：book-text `original_char`→lines/rich（derived 分支）、网站下载（book-text-util，三格式×三字形）、guji-manager 上游（cv 产物→char/cord、LLM 标点专名、reflow、维基文库）、各格式保留哪些信息、几处口径不一致 |
+| `2026-12-book-text生成luatex-cn.md` | char＋punct＋entity 直接生成 luatex-cn 能编译的 .tex：digital（分行、逐格复刻）与 full（分段）两版的映射表、验证方法与结果、缺口（GM5 排版研究，原型 `scripts/book-text/gen_luatex.py`） |
 
 ## 专名/ 专名判准与规则（GUJI-44）
 `修订判准-试点后.md`（`entity_postprocess.py` 的依据）、`消歧规则.md`、`补标判读规则.md`、`专名标注格式契约-草稿.md`。建档清单、建档结果、不建档清单、试点差异清单、总计划与分块、`data/` 等过程记录已清理，需要时从清理前的提交取（见 git 历史）。

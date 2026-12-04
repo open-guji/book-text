@@ -64,6 +64,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from zi_convert import classify as _zi_classify  # noqa: E402 — 复用 T26 组字分类，见 F-MD-11
 import original_version as OV  # noqa: E402 — original 三线版本号（T67 #400），见 F-OV-*
+import cell_uid as CU  # noqa: E402 — 字格永久编号 u（F-OV-18）
 
 sys.stdout.reconfigure(encoding="utf-8") if hasattr(sys.stdout, "reconfigure") else None
 
@@ -278,6 +279,8 @@ FT_SIDECAR_FILES = {"index.json", "pages.tsv", "subst.tsv"}  # subst.tsv：光�
 FIG_SCHEMA_URL = "https://open-guji.org/schema/fig/v0.1.json"
 CHAR_SCHEMA_URL_V03 = "https://open-guji.org/schema/char/v0.3.json"
 CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"
+CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"   # 有无法识别字 unk（guji-format 02 §4.9）
+CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"   # 有字格永久编号 u（guji-format 02 §4.10）
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
 FIG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FIG_MIME_EXT = {"image/png": ".png", "image/webp": ".webp", "image/svg+xml": ".svg"}
@@ -313,6 +316,8 @@ def char_fig_refs(char):
                 if not isinstance(fid, str) or not FIG_ID_RE.match(fid):
                     out.append((f"格 {a} fig={fid!r} 不合 [a-z0-9][a-z0-9-]*", f"cell:{a}:id"))
                     continue
+                if "unk" in c:
+                    out.append((f"格 {a} 是图片格，不许同时带 unk", f"cell:{a}:mixed"))
                 if c.get("c") != "□":
                     out.append((f"格 {a} 是图片格，c 应为 □，现为 {c.get('c')!r}", f"cell:{a}:c"))
                 bad = [k for k in FIG_CELL_FORBIDDEN if k in c]
@@ -362,8 +367,9 @@ def pending_reason_problems(char, known=None):
     return out
 
 
-# ---- F-OV-18 char 里不许出现「非本书码位」（sheldon 2026-11-10 定；ai-team domain/CV/质检/字的等价与归一-全流程审视）----
+# ---- F-OV-19 char 里不许出现「非本书码位」（sheldon 2026-11-10 定；ai-team domain/CV/质检/字的等价与归一-全流程审视）----
 # 同一个字有两种码位时，本书只留一种（归一表 `{另一码位: 本书码位}`），char 里出现键＝漏归一（如 别→別）。
+# 值是「本书写的刻形」，不是「正字」：与关系库的正字／异体方向可以相反（如殿本 歷→厯），不要拿它当正字归一表用。
 # 表在 scripts/codepoints.json：`default` 对所有书生效（真归一，用户已定），`books.<book_id>` 是本册另加的（暂归一，
 # 真源是 open-guji-cv 工作区的 config/codepoints.yaml 与册 yaml，这里是副本，由 cv／manager 同步）。
 CODEPOINTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codepoints.json")
@@ -382,7 +388,7 @@ def codepoint_map_for(cp, book_id):
 
 
 def noncanon_problems(char, norm):
-    """F-OV-18：char 单字格 c 是归一表的键（非本书码位）就报，每个字合并计数并列前几格号，返回 [(说明, 子类)]。"""
+    """F-OV-19：char 单字格 c 是归一表的键（非本书码位）就报，每个字合并计数并列前几格号，返回 [(说明, 子类)]。"""
     seen = {}
     for pg in char.get("pages") or []:
         for col in pg.get("columns") or []:
@@ -392,7 +398,7 @@ def noncanon_problems(char, norm):
     out = []
     for ch, cells in sorted(seen.items()):
         head = "、".join(str(a) for a in cells[:5]) + (f" 等 {len(cells)} 格" if len(cells) > 5 else "")
-        out.append((f"「{ch}」是非本书码位，应写「{norm[ch]}」：{head}", f"{ch}→{norm[ch]}"))
+        out.append((f"「{ch}」不是本书的刻形，应写本书的刻形「{norm[ch]}」（归一表管的是本书写哪个刻形，不是正字）：{head}", f"{ch}→{norm[ch]}"))
     return out
 
 
@@ -431,11 +437,19 @@ def entity_multi_problems(ed):
 
 def legacy_layer_problems(cd, line):
     """F-OV-17（guji-format 04／05 §十一，2026-11）：punct／entity 不写顶层 stats；entity 的站内链接不写 href
-    （matched 由 entity_id 推出，href 只给 external 外链）。返回 [(说明, 子类)]。"""
+    （matched 由 entity_id 推出，href 只给 external 外链）；字下标缓存 punct char_offset、entity span 不落盘
+    （guji-format 00 §4.2，2026-11-25 全库已删，按 u／格位现算）。返回 [(说明, 子类)]。"""
     out = []
     if "stats" in cd:
         out.append(("顶层带 stats：统计不写进文件（已停用）", "stats"))
+    if line == "punct":
+        n = sum(1 for p in cd.get("punctuations") or [] if isinstance(p, dict) and "char_offset" in p)
+        if n:
+            out.append((f"{n} 条标点带字下标缓存 char_offset：不落盘（按 u／格位现算；脚本写盘前用 cell_uid.seal）", "char_offset"))
     if line == "entity":
+        n = sum(1 for e in cd.get("entities") or [] if isinstance(e, dict) and "span" in e)
+        if n:
+            out.append((f"{n} 条专名带字下标缓存 span：不落盘（按 u／格位现算；脚本写盘前用 cell_uid.seal）", "span"))
         for i, e in enumerate(cd.get("entities") or []):
             t = e.get("target") or {}
             h = t.get("href")
@@ -450,7 +464,8 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
     cord、norm 为 None 时跳过对应核对。"""
     cells, cols, out = char_fig_refs(char)
     used = set(cells) | set(cols)
-    if used and char.get("$schema") not in (CHAR_SCHEMA_URL_V03, CHAR_SCHEMA_URL_V04):
+    if used and char.get("$schema") not in (CHAR_SCHEMA_URL_V03, CHAR_SCHEMA_URL_V04, CHAR_SCHEMA_URL_V05,
+                                                CHAR_SCHEMA_URL_V06):
         out.append((f"char 用了图片格／图列，$schema 应为 {CHAR_SCHEMA_URL_V03!r} 或更高，现为 {char.get('$schema')!r}", "char_schema"))
     if fd is None:
         if used:
@@ -771,7 +786,7 @@ ORIGINAL_FILE_FIELDS = ("char_file", "cord_file", "punct_file", "entity_file", "
                         "pending_file", "lines_file", "rich_file")
 CE_CHAPTER_TOP_KEYS = ("title", "sections", "meta")
 FR_REQUIRED_FIELDS = [
-    "ai_note", "based_on", "collectors", "coverage", "fragments", "loss_status",
+    "ai_note", "based_on", "collectors", "coverage", "fragments",
     "provenance", "provenance_note", "schema_ref", "schema_version", "statement",
     "title", "type", "work_id",
 ]
@@ -1107,7 +1122,8 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     # F-OV-14 专名多链接（target.status=matched_multi）形状：targets ≥2，每项带 entity_id／canonical_name、不写 href，
     #         顶层不带 entity_id／href，part 若有须是 span 文本里的片段。
     r_ov14 = rule("F-OV-14", "HARD")
-    # F-OV-17 停用字段（guji-format 04／05 §十一，2026-11）：punct／entity 不写顶层 stats；entity 站内链接不写 href。
+    # F-OV-17 停用字段（guji-format 04／05 §十一，2026-11）：punct／entity 不写顶层 stats；entity 站内链接不写 href；
+    #         字下标缓存（punct char_offset、entity span）不落盘（00 §4.2，2026-11-25 起）。
     r_ov17 = rule("F-OV-17", "HARD")
     # F-OV-15 改字清单 NNN.char-edits.json（docs/design/2026-10-改字清单.md）：只许文本线 0.x；schema／book_id／volume；
     #         每条 anchor／old／new／base_commit，锚点在文本里、文本现为 new；伴生层 text_version 不得落后于 base_text_version。
@@ -1115,8 +1131,14 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     r_ov15 = rule("F-OV-15", "HARD")
     # F-OV-16 待审格（guji-format 02 §4.8，char v0.4）：pending_reason 在码表里、不与 lacuna／guess_c／fig 同在，char $schema 为 v0.4。
     r_ov16 = rule("F-OV-16", "HARD")
-    # F-OV-18 非本书码位（见 noncanon_problems）
+    # F-OV-18 字格永久编号 u（guji-format 02 §4.10、04／05／06，char v0.6，2026-11-24）：char 里 u 不重、≤u_max、不在 u_retired，
+    #         写了 u_max 每格必带 u（新格无 u 拦），u_retired 形状与 into 指向；伴生层条目的 u 在 char 里有、与格位 key 指同一格，
+    #         char 上了 u 后伴生层条目必写 u。前后两版「旧 u 不丢」由 check_u_continuity.py（local_check 调）核。
+    #         2026-11-24 起以 u 为准（guji-format #36，全库已迁）：original 的 char 必须有 u_max（没上 u 即报），
+    #         伴生层条目因此都必写 u；格位 key 与 u 冲突时按 u 修 key（remap_anchors.py --by-u）；cord 的 cells 不许有 id。
     r_ov18 = rule("F-OV-18", "HARD")
+    # F-OV-19 非本书码位（见 noncanon_problems）
+    r_ov19 = rule("F-OV-19", "HARD")
     _codepoints = load_codepoints()
     _known_reasons = pending_reasons()
     r_ov02s = rule("F-OV-02s", "SOFT")
@@ -1248,8 +1270,26 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
             for msg, sub in pending_reason_problems(char, _known_reasons):
                 add(r_ov16, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov18["n_scanned"] += 1
-            for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
+            if not CU.has_u(char):
+                add(r_ov18, char_path, f"{char_path}: 册 {stem} 没上 u（缺 u_max）：char 必须带 u（v0.6），用 guji-manager（≥0.6.23）按身份账重新导出", sub=f"{stem}:nou")
+            for msg, sub in CU.u_problems(char):
                 add(r_ov18, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
+            if ch.get("cord_file") and os.path.isfile(os.path.join(od, ch["cord_file"])):
+                kd, kerr = jload(os.path.join(od, ch["cord_file"]))
+                if not kerr and isinstance(kd, dict):
+                    nid = sum(1 for pg in kd.get("pages") or [] for c in pg.get("cells") or [] if "id" in c)
+                    if nid:
+                        add(r_ov18, os.path.join(od, ch["cord_file"]),
+                            f"{os.path.join(od, ch['cord_file'])}: cord 有 {nid} 格还带 id：格身份以 char 的 u 为准，cells[].id 删掉（marks 的 id 保留）",
+                            sub=f"{stem}:cord_id")
+            if ch.get("norm_file") and os.path.isfile(os.path.join(od, ch["norm_file"])):
+                nd, nerr = jload(os.path.join(od, ch["norm_file"]))
+                if not nerr and isinstance(nd, dict):
+                    for msg, sub in CU.layer_u_problems(char, "norm", nd):
+                        add(r_ov18, os.path.join(od, ch["norm_file"]), f"{os.path.join(od, ch['norm_file'])}: {msg}", sub=sub)
+            r_ov19["n_scanned"] += 1
+            for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
+                add(r_ov19, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov12["n_scanned"] += 1
             want_heads = []
             ce_path = OV.char_edits_path(od, stem)
@@ -1274,6 +1314,8 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                     r_ov14["n_scanned"] += 1
                     for msg, sub in entity_multi_problems(cd):
                         add(r_ov14, cf, f"{cf}: {msg}", sub=sub)
+                for msg, sub in CU.layer_u_problems(char, line, cd):
+                    add(r_ov18, cf, f"{cf}: {msg}", sub=sub)
                 r_ov17["n_scanned"] += 1
                 for msg, sub in legacy_layer_problems(cd, line):
                     add(r_ov17, cf, f"{cf}: {msg}", sub=sub)
@@ -1642,14 +1684,14 @@ def _vd(root, layer, shard, oid, key, kind):
     owner = os.path.join(root, layer, shard[0], shard[1], shard[2], oid)
     mp = os.path.join(owner, "manifest.json")
     mf = json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else {"id": oid, "versions": []}
-    mf["versions"].append({"key": key, "kind": kind, "source": "x", "license": "CC0 1.0"})
+    mf["versions"].append({"key": key, "kind": kind, "source": "x", "license": "CC BY-SA 4.0"})
     _write_json(mp, mf)
     return os.path.join(owner, key)
 
 
 def _ok_ft_index(layer_key="work_id", oid="x"):
     """合规的全文版本 index.json（样本用）。"""
-    return {"chapters": [], "revision": 1, "source": {"name": "n", "license": "CC0 1.0"},
+    return {"chapters": [], "revision": 1, "source": {"name": "n", "license": "CC BY-SA 4.0"},
             "total_chapters": 0, "version_label": "v", layer_key: oid, "fetched_at": "2026-10-02"}
 
 

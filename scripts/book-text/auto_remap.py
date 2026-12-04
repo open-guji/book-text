@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
+import cell_uid as CU  # noqa: E402
 
 
 def run(cmd, **kw):
@@ -67,7 +68,9 @@ def fix_heading_breaks(vdir, v):
     """新增格落在标题行头尾时，把标题符／分段符挪回行界。返回修了几处。"""
     fp = os.path.join(vdir, f"{v}.punct.json")
     P = json.load(open(fp))
-    C = cells(json.load(open(os.path.join(vdir, f"{v}.char.json"))))
+    ch = json.load(open(os.path.join(vdir, f"{v}.char.json")))
+    C = cells(ch)
+    CU.hydrate(ch, "punct", P)   # 下标只在内存里用，写盘前 seal 收口
     a2i = {a: i for i, (a, _) in enumerate(C)}
     pm = P["punctuations"]
     brk = {m["char_offset"] for m in pm if m["kind"] == "break" and m["pos"] == "after"}
@@ -97,8 +100,9 @@ def fix_heading_breaks(vdir, v):
         fixed += 1
     if fixed:
         pm.sort(key=lambda m: (m["char_offset"] + (0.4 if m["pos"] == "after" else -0.4), 0))
-        json.dump(P, open(fp, "w"), ensure_ascii=False, indent=2)
-        open(fp, "a").write("\n")
+        import original_version as OV
+        CU.seal(ch, "punct", P, fp)
+        OV.dump_json(fp, P)
     return fixed
 
 
@@ -114,8 +118,10 @@ def review_items(vdir, v, old, new):
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag != "equal":
                 changed.update(range(j1, max(j2, j1 + 1)))
-    ent = json.load(open(os.path.join(vdir, f"{v}.entity.json")))["entities"]
-    pun = json.load(open(os.path.join(vdir, f"{v}.punct.json")))["punctuations"]
+    ed = json.load(open(os.path.join(vdir, f"{v}.entity.json")))
+    pd = json.load(open(os.path.join(vdir, f"{v}.punct.json")))
+    CU.hydrate(new, "entity", ed); CU.hydrate(new, "punct", pd)
+    ent, pun = ed["entities"], pd["punctuations"]
     pset = {m["char_offset"]: m["kind"] for m in pun if m["kind"] in ("heading", "break")}
     out = []
     for i in sorted(changed):
@@ -190,8 +196,15 @@ def main():
         pr = os.path.join(HERE, "punct_redo.py")
         r = run([sys.executable, pr, "plan", vdir, "--chapter", v, "--old-char", f"git:{a.base}"])
         if os.path.exists(os.path.join(vdir, f"redo-{v}.txt")):
-            r = run([sys.executable, pr, "apply", vdir, "--chapter", v, "--source", a.source])
+            r = run([sys.executable, pr, "apply", vdir, "--chapter", v, "--source", a.source, "--check-keep"])
             print("  ", (r.stdout.strip().splitlines() or ["?"])[0])
+            review += [("专名改字待复核", f"{v} {ln.strip()[1:].strip()}") for ln in r.stdout.splitlines() if ln.strip().startswith("ℹ")]
+            if r.returncode == 3:
+                # 重标后专名丢条目／改 target、group／被切短：punct_redo 没写文件。留着工作稿，列入复核，整册跳过
+                probs = [ln.strip()[2:].strip() for ln in r.stdout.splitlines() if ln.strip().startswith("⚠")]
+                print(f"   {v} 专名对账未过，拒写（{len(probs)} 处），工作稿 redo-{v}.txt 保留，请人工重标")
+                review += [("专名对账未过（拒写）", f"{v} {d}") for d in probs]
+                continue
             os.remove(os.path.join(vdir, f"redo-{v}.txt"))
             if os.path.exists(os.path.join(vdir, f"redo-{v}.json")):
                 os.remove(os.path.join(vdir, f"redo-{v}.json"))

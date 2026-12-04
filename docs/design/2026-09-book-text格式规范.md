@@ -291,18 +291,18 @@ total_chapters, version_label}` 八字段；章节文件命名 `N.md`（无前�
 
 ## 四、辑佚 `fragments/*.json`
 
-### F-FR-01　核心 13 字段
+### F-FR-01　核心 12 字段
 
 **适用**：`fragments/*.json`。
 **要求**：**新入库必须**含 `ai_note`／`based_on`／`collectors`／`coverage`／`fragments`／
-`loss_status`／`provenance`／`provenance_note`／`schema_ref`／`schema_version`／`statement`／
-`title`／`type`／`work_id` 十三字段；其余字段（`cited_in_summary(_note)`／`statement_note`／
+`provenance`／`provenance_note`／`schema_ref`／`schema_version`／`statement`／
+`title`／`type`／`work_id` 十二字段（2026-12-04 起不再含 `loss_status`：存佚状态只记在 book-index 的 Work，本仓辑佚档不存）；其余字段（`cited_in_summary(_note)`／`statement_note`／
 `collection_attested(_note)`／`collectors_note`／`updated_at`／`other_statements`／
 `related_titles`／`text_condition`）按需追加，**不禁止**。
-**理由**：现状 936/1,248（75.0%）档已完全一致，其余 17 组组合都是在这 13 个之上叠加
+**理由**：现状 936/1,248（75.0%）档已完全一致，其余 17 组组合都是在这些核心字段之上叠加
 0–4 个可选字段，是渐进增量而非互相冲突的多套 schema，`schema_ref`／`schema_version`
 本身就是自带版本标记的证据，收口成本低。
-**现状**：936/1,248 现已 100% 满足（其余 312 档在此 13 字段基础上有更多字段，同样满足
+**现状**：936/1,248 现已 100% 满足（其余 312 档在此核心字段基础上有更多字段，同样满足
 「含有」这条要求，**不算不合规**——本规则只要求「至少含」，不要求「恰好等于」）。
 
 ---

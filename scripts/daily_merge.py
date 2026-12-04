@@ -40,11 +40,18 @@ def sh(*cmd, check=False):
     return r
 
 
-def gh(*args):
-    r = subprocess.run(["gh", "api", *args], cwd=ROOT, capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(r.stderr.strip()[-800:] or r.stdout.strip()[-800:])
-    return json.loads(r.stdout) if r.stdout.strip() else None
+def gh(*args, retries=4, wait=20):
+    """gh api；服务端 5xx（502/503/504）退避重试，别的错误立即抛。"""
+    for i in range(retries + 1):
+        r = subprocess.run(["gh", "api", *args], cwd=ROOT, capture_output=True, text=True)
+        if not r.returncode:
+            return json.loads(r.stdout) if r.stdout.strip() else None
+        err = r.stderr.strip()[-800:] or r.stdout.strip()[-800:]
+        if i < retries and re.search(r"HTTP 5\d\d", err):
+            print(f"ⓘ gh api 服务端 5xx，{wait * (i + 1)} 秒后重试（{i + 1}/{retries}）：{err[-120:]}")
+            time.sleep(wait * (i + 1))
+            continue
+        raise RuntimeError(err)
 
 
 
@@ -116,9 +123,29 @@ def main() -> int:
         r = sh("git", "merge", "--no-ff", "-q", "origin/main", "-m", "每日合并：先合入 main 的新提交")
         if r.returncode:
             conflicted = sh("git", "diff", "--name-only", "--diff-filter=U").stdout.split()
-            sh("git", "merge", "--abort")
-            print(f"✗ 合入 main 冲突（{len(conflicted)} 个文件）：" + "、".join(conflicted[:20]))
-            return 1
+            # char.json 逐格重放（2026-11-10 ZM 提议：以 main 为底，不用 dev 覆盖 main；真冲突取 main 并列清单）
+            sys.path.insert(0, os.path.join(ROOT, "scripts", "book-text"))
+            from char_replay import replay
+            cell_conf = []
+            for f in [x for x in conflicted if x.endswith(".char.json")]:
+                st = [sh("git", "show", f":{i}:{f}").stdout for i in (1, 3, 2)]  # 1=base 3=main(theirs) 2=dev(ours)
+                out, conf = replay(*st)
+                if out is None:
+                    continue
+                with open(os.path.join(ROOT, f), "w", encoding="utf-8") as fh:
+                    fh.write(out)
+                sh("git", "add", f, check=True)
+                cell_conf += [(f, *c) for c in conf]
+                conflicted.remove(f)
+            if cell_conf:
+                print(f"ⓘ char.json 逐格重放：{len(cell_conf)} 格两边都改了字且不同，已取 main，请书项目复核：")
+                for c in cell_conf[:50]:
+                    print("   ", "\t".join(str(x) for x in c))
+            if conflicted:
+                sh("git", "merge", "--abort")
+                print(f"✗ 合入 main 冲突（{len(conflicted)} 个文件，char.json 已能自动合的不计）：" + "、".join(conflicted[:20]))
+                return 1
+            sh("git", "commit", "-q", "--no-edit", check=True)
         print("已合入 main 的新提交")
 
     sh(PY, "scripts/book-text/build_texts_index.py", "--root", ".", check=True)
@@ -162,8 +189,15 @@ def main() -> int:
         gh("-X", "PUT", f"repos/{REPO}/pulls/{n}/merge", "-f", "merge_method=merge", "-f", f"sha={head}",
            "-f", f"commit_title=每日合并 dev→main（{today}） (#{n})")
     except RuntimeError as e:
-        print(f"✗ 合并失败：{e}")
-        return 1
+        # 5xx 时服务端可能其实已合上（12-02 就是 502 但 PR 已合）：重试后再查一次 PR 状态
+        try:
+            merged = bool((gh(f"repos/{REPO}/pulls/{n}") or {}).get("merged"))
+        except RuntimeError:
+            merged = False
+        if not merged:
+            print(f"✗ 合并失败：{e}")
+            return 1
+        print(f"ⓘ 合并请求报错但 PR #{n} 实际已合并：{str(e)[-120:]}")
     print(f"✓ PR #{n} 已合并进 main")
     # dev 快进到 main 的合并提交，明天从同一点起（不快进也行，明天第 2 步会把 main 合回来，只是多一个空合并）
     sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")

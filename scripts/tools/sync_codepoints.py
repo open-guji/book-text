@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""由中心库的 codepoints.yaml 生成 scripts/codepoints.json（F-OV-18 的归一表副本），不手抄。
+"""由中心库的 codepoints.yaml 生成 scripts/codepoints.json（F-OV-19 的归一表副本），不手抄。
 
 用法：
   python3 scripts/tools/sync_codepoints.py --default <config/codepoints.yaml> \\

@@ -1,4 +1,4 @@
-"""F-OV-18 非本书码位：validate_text_format.noncanon_problems / codepoint_map_for。运行：python3 -m pytest scripts/tests 或直接 python3 本文件。"""
+"""F-OV-19 非本书码位：validate_text_format.noncanon_problems / codepoint_map_for。运行：python3 -m pytest scripts/tests 或直接 python3 本文件。"""
 import os
 import sys
 

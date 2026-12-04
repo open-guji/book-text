@@ -751,7 +751,7 @@ ORIGINAL_FILE_FIELDS = ("char_file", "cord_file", "punct_file", "entity_file", "
                         "pending_file", "lines_file", "rich_file")
 CE_CHAPTER_TOP_KEYS = ("title", "sections", "meta")
 FR_REQUIRED_FIELDS = [
-    "ai_note", "based_on", "collectors", "coverage", "fragments", "loss_status",
+    "ai_note", "based_on", "collectors", "coverage", "fragments",
     "provenance", "provenance_note", "schema_ref", "schema_version", "statement",
     "title", "type", "work_id",
 ]

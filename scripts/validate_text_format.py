@@ -1233,7 +1233,7 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 add(r_ov16, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov18["n_scanned"] += 1
             if not CU.has_u(char):
-                add(r_ov18, char_path, f"{char_path}: 册 {stem} 没上 u（缺 u_max）：用 u_migrate.py 迁移", sub=f"{stem}:nou")
+                add(r_ov18, char_path, f"{char_path}: 册 {stem} 没上 u（缺 u_max）：char 必须带 u（v0.6），用 guji-manager（≥0.6.23）按身份账重新导出", sub=f"{stem}:nou")
             for msg, sub in CU.u_problems(char):
                 add(r_ov18, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             if ch.get("cord_file") and os.path.isfile(os.path.join(od, ch["cord_file"])):

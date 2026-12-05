@@ -194,6 +194,10 @@ def _remap(chapter, char, punct, entity, rows, refresh, iou_min, moves):
     """refresh=True：同格（IoU≥iou_min）改字时放行——标点刷新 pre_char，专名刷新 text 并记入复核；
     改号、IoU 低的格仍严格校验。原因码：ADD_DEL 删除格／ANCHOR_MISS 其余。"""
     m, st = build_map(rows)
+    # 按 u 出的表（说明以「按u」开头或含「并入 u」）：新 char 里的 -1 格是合法格（cv rename-negfix，殿本抬头格），
+    # 不当「非法格号」分流；旧格号表（框配对）仍保留 _bad_cell 守卫
+    u_olds = {_strip(r.get("旧格", "")) for r in rows
+              if r.get("旧格") and ((r.get("说明") or "").startswith("按u") or "并入 u" in (r.get("说明") or ""))}
     same_ok = same_cells(rows, iou_min) if refresh else set()
     # 新格 → 旧字（供平移检验：判断是单字替换还是列内文字整体平移）
     oldch = {_strip(r.get("新格", "")): r.get("旧字", "") for r in rows
@@ -216,7 +220,7 @@ def _remap(chapter, char, punct, entity, rows, refresh, iou_min, moves):
                 why = "旧格无对应（删除格）"
             elif n not in pos:
                 why = f"新格 {n} 不在新文本里"
-            elif _bad_cell(a, n):
+            elif _bad_cell(a, n) and a not in u_olds:
                 why = f"映射到非法格号 {n}（旧 {a}）"
             elif "pre_char" in p and slots[pos[n]][1] != p["pre_char"]:
                 if a in same_ok and n == a:
@@ -256,7 +260,7 @@ def _remap(chapter, char, punct, entity, rows, refresh, iou_min, moves):
                 why = "首尾格无对应（删除格）"
             elif ns not in pos or nt not in pos:
                 why = "新格不在新文本里"
-            elif _bad_cell(s, ns) or _bad_cell(t, nt):
+            elif (_bad_cell(s, ns) and s not in u_olds) or (_bad_cell(t, nt) and t not in u_olds):
                 why = f"映射到非法格号 {ns}～{nt}（旧 {s}～{t}）"
             else:
                 i, j = pos[ns], pos[nt]

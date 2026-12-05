@@ -125,3 +125,21 @@ def test_v03_no_offset_cache(tmp_path):
     assert P[1]["anchor"] == "1:1:3" and "char_offset" not in P[1]
     E = json.load(open(os.path.join(d, "001.entity.json"), encoding="utf-8"))["entities"]
     assert E[0]["anchor"] == {"start": "1:1:1", "end": "1:1:2"} and "span" not in E[0]
+
+
+def test_by_u_table_negative_cell_is_legal(tmp_path):
+    """按 u 出的表（说明「按u」）：新 char 的 -1 格是合法抬头格，标点、专名照挪，不报非法格号。"""
+    d = str(tmp_path)
+    chars = char([("1:1:1", "太"), ("1:1:2", "宗"), ("1:1:-1", "文")])
+    dump(os.path.join(d, "001.char.json"), chars)
+    dump(os.path.join(d, "001.punct.json"), {"punctuations": [
+        {"mark": "，", "kind": "point", "pos": "after", "anchor": "1:1:3", "pre_char": "文"}]})
+    dump(os.path.join(d, "001.entity.json"), {"entities": [
+        {"id": "e1", "text": "太宗文", "anchor": {"start": "1:1:1", "end": "1:1:3"}}]})
+    mk = lambda o, n, c, k: dict(row(o, n, c, c, k), IoU="1.00", **{"说明": "按u"})  # noqa: E731
+    rows = [mk("1:1:1", "1:1:1", "太", "同格"), mk("1:1:2", "1:1:2", "宗", "同格"), mk("1:1:3", "1:1:-1", "文", "改号")]
+    res, report = RA.remap(d, "001", rows)
+    P = json.load(open(os.path.join(d, "001.punct.json"), encoding="utf-8"))["punctuations"]
+    E = json.load(open(os.path.join(d, "001.entity.json"), encoding="utf-8"))["entities"]
+    assert P[0]["anchor"] == "1:1:-1" and E[0]["anchor"]["end"] == "1:1:-1"
+    assert not any("非法格号" in r[5] for r in report)

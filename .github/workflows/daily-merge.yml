@@ -7,7 +7,12 @@ name: daily-merge
 
 on:
   schedule:
-    - cron: '30 11 * * *'   # 11:30 UTC = 洛杉矶冬令 03:30（夏令时为 04:30）
+    # 11:30 UTC = 洛杉矶冬令 03:30（夏令时为 04:30）。GitHub 的 schedule 事件常延迟数小时甚至整点漏跑（12-05/06 实测延迟约 8 小时），
+    # 所以多排几个点；下面 check 作业保证幂等：dev 没有 main 缺的东西就直接结束，不重复开 PR。
+    - cron: '30 11 * * *'
+    - cron: '30 13 * * *'
+    - cron: '30 16 * * *'
+    - cron: '30 19 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -26,7 +31,24 @@ permissions:
   issues: write           # 失败时开 issue 提醒
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.c.outputs.go }}
+    env:
+      GH_TOKEN: ${{ secrets.DAILY_MERGE_TOKEN || github.token }}
+    steps:
+      - id: c
+        run: |
+          # 手动触发永远往下跑；定时触发时 dev 没有 main 缺的提交（ahead_by=0）就跳过，不开 PR
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo go=yes >> "$GITHUB_OUTPUT"; exit 0; fi
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...dev" --jq .ahead_by 2>/dev/null || echo -1)
+          echo "dev 比 main 多 $ahead 个提交"
+          if [ "$ahead" = "0" ]; then echo go=no >> "$GITHUB_OUTPUT"; else echo go=yes >> "$GITHUB_OUTPUT"; fi
+
   merge:
+    needs: check
+    if: ${{ needs.check.outputs.go == 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

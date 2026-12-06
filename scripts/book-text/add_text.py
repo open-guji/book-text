@@ -21,8 +21,8 @@ import os
 import re
 import shutil
 
-RANK = {'collated': 0, 'wikisource': 1, 'kanripo': 2, 'shidian': 3}
-LABEL = {'collated': '整理本', 'wikisource': '維基文庫', 'kanripo': 'Kanripo', 'shidian': '識典古籍'}
+RANK = {'collated': 0, 'wikisource': 1, 'kanripo': 2, 'shidian': 3, 'daizhige': 4}
+LABEL = {'collated': '整理本', 'wikisource': '維基文庫', 'kanripo': 'Kanripo', 'shidian': '識典古籍', 'daizhige': '殆知閣'}
 RESERVED = {'default', 'manifest', 'fragments', 'sources'}
 
 
@@ -36,6 +36,8 @@ def source_of(src_index):
         return 'kanripo'
     if '识典' in name or '識典' in name or 'shidianguji' in url:
         return 'shidian'
+    if '殆知' in name or 'daizhige' in url.lower():
+        return 'daizhige'
     slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
     if not slug or not slug[0].isalpha():
         raise SystemExit(f'认不出来源：source.name={name!r}，请先在 add_text.py 里补映射')

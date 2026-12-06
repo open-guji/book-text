@@ -96,6 +96,8 @@ def main():
     if not args.all:
         r = sh(PY, "scripts/check_anchor_drift.py", "--base", args.base)
         print(r.stdout.rstrip())
+        if r.returncode and r.stderr.strip():
+            print(r.stderr.rstrip()[-800:])      # 脚本崩了也要有明细
         report("锚点漂移（断点／标题随改字挪位）", r.returncode == 0,
                "" if r.returncode == 0 else "见上；确认是误报（如旧列尾重复字）时在提交说明里写明")
 

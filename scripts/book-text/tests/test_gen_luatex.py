@@ -67,6 +67,18 @@ class FullTest(unittest.TestCase):
         tex = G.render_full(char, L, judou=True, entity=False)
         self.assertIn("王弼續文；", tex)
 
+    def test_heading_style(self):
+        char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+        punct = {"punctuations": PUNCT["punctuations"] + [
+            {"anchor": "3:1:1", "mark": "##", "kind": "heading", "pos": "before"},
+            {"anchor": "3:1:7", "mark": "", "kind": "break"}]}
+        L = G.Layers(char, punct, ENTITY)
+        L.drop_book_brackets = True
+        tex = G.render_full(char, L)
+        self.assertIn(r"\section{子夏易傳十一卷}", tex)       # 二級標題走 luatex-cn 標題樣式
+        tex = G.render_full(char, L, heading_style="paragraph")
+        self.assertNotIn(r"\section", tex)
+
 
 if __name__ == "__main__":
     unittest.main()

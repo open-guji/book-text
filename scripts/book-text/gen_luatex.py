@@ -338,7 +338,7 @@ def paragraph_tex(para, L, *, punct_all, judou, entity):
     return opt, "".join(parts)
 
 
-def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True):
+def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True, heading_style="section"):
     out = []
     for para in paragraphs(char, L, pages):
         h = para["heading"]
@@ -346,9 +346,13 @@ def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True
         out.append(f"% p{para['page']}" + (f" 标题{len(h['mark'])}级" if h else ""))
         if h and len(h["mark"]) == 1 and h.get("label"):
             out.append(r"\章节标记{" + esc(h["label"]) + "}")      # 版心换卷名（\chapter 在正文里会出一列字）
-        out.append(r"\begin{段落}[" + opt + "]")
-        out.append(body + "%")
-        out.append(r"\end{段落}")
+        cmd = {2: r"\section", 3: r"\subsection"}.get(len(h["mark"])) if h and heading_style == "section" else None
+        if cmd:                                    # 二、三级标题走 luatex-cn 的标题样式（\sectionSetup 调字号缩进）
+            out.append(cmd + "{" + body + "}")
+        else:
+            out.append(r"\begin{段落}[" + opt + "]")
+            out.append(body + "%")
+            out.append(r"\end{段落}")
         out.append("")
     return "\n".join(out)
 
@@ -437,6 +441,8 @@ def main(argv=None):
     ap.add_argument("--judou", action="store_true", help="full：句读模式（标点画在字旁，不占格）")
     ap.add_argument("--book-marks", choices=("both", "wavy", "brackets"), default="wavy",
                     help="书名：wavy 波浪线（去《》）、brackets 只出《》、both 都出；full 才有《》")
+    ap.add_argument("--heading-style", choices=("section", "paragraph"), default="section",
+                    help="full：二、三级标题用 \\section／\\subsection（默认），或仍出独立段")
     ap.add_argument("--fonts", default="TW-Kai, Jigmo, Jigmo2")
     ap.add_argument("--title", help="书名（book-text 不存书名，在 book-index；缺省只认四库总目）")
     ap.add_argument("-o", "--out", required=True)
@@ -481,7 +487,7 @@ def main(argv=None):
                               entity=not a.no_entity)
     else:
         body = render_full(char, L, pages=pages, punct_all=not a.no_punct, judou=a.judou,
-                           entity=not a.no_entity)
+                           entity=not a.no_entity, heading_style=a.heading_style)
     tex = preamble(a.mode, meta, judou=a.judou, fonts=a.fonts) + "\n" + body + "\n" + \
         r"\end{正文}" + "\n" + r"\end{document}" + "\n"
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:

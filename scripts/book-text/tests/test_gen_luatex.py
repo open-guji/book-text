@@ -51,6 +51,23 @@ class DigitalTest(unittest.TestCase):
         self.assertNotIn(r"\换半页", tex)
 
 
+    def test_chapter_marker_and_figure(self):
+        char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+        punct = {"punctuations": PUNCT["punctuations"] + [
+            {"anchor": "3:1:1", "mark": "#", "kind": "heading", "pos": "before", "label": "卷一　經部一"}]}
+        L = G.Layers(char, punct, ENTITY)
+        L.drop_book_brackets = True
+        char["pages"][0]["columns"][3]["cells"][0]["fig"] = "f3-4-1"
+        G.FIG_PATHS["f3-4-1"] = "/x/fig/01/f3-4-1.png"
+        try:
+            lines = G.render_digital(char, L, ncol=9).splitlines()
+        finally:
+            G.FIG_PATHS.clear()
+        # 一級標題所在列開頭出 \章节标记：版心換卷名、葉碼重起
+        self.assertEqual(lines[1], r"\章节标记{卷一　經部一}子夏易傳十一卷")
+        self.assertTrue(lines[4].startswith(r"\缩进[1]\行内图{/x/fig/01/f3-4-1.png}"), lines[4])
+
+
 class FullTest(unittest.TestCase):
     def test_paragraphs(self):
         char, L = _layers()
@@ -66,6 +83,72 @@ class FullTest(unittest.TestCase):
         char, L = _layers()
         tex = G.render_full(char, L, judou=True, entity=False)
         self.assertIn("王弼續文；", tex)
+
+    def test_heading_style(self):
+        char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+        punct = {"punctuations": PUNCT["punctuations"] + [
+            {"anchor": "3:1:1", "mark": "##", "kind": "heading", "pos": "before"},
+            {"anchor": "3:1:7", "mark": "", "kind": "break"}]}
+        L = G.Layers(char, punct, ENTITY)
+        L.drop_book_brackets = True
+        tex = G.render_full(char, L)
+        self.assertIn(r"\section{子夏易傳十一卷}", tex)       # 二級標題走 luatex-cn 標題樣式
+        tex = G.render_full(char, L, heading_style="paragraph")
+        self.assertNotIn(r"\section", tex)
+
+
+class MoreTest(unittest.TestCase):
+    def test_detect_layout_and_spread(self):
+        char, _L = _layers()
+        self.assertEqual(G.detect_layout(char)[2], False)
+        # 一张扫描图是整个对开叶：19 列 = 9 + 版心 + 9
+        page = {"page": 1, "columns": [{"col": n, "cells": [{"a": f"1:{n}:1", "c": "字", "u": n}]}
+                                       for n in range(1, 20)]}
+        ncol, nchar, spread = G.detect_layout({"pages": [page]})
+        self.assertEqual((ncol, nchar, spread), (9, 1, True))
+        hs = list(G.halves({"pages": [page]}, None, 9))
+        self.assertEqual([h[1] for h in hs], ["a", "b"])
+        self.assertEqual([c["col"] for c in hs[1][2]], list(range(1, 10)))   # 左半叶列号从 1 起
+        self.assertEqual([c["col"] for c in hs[0][3]], [10])                  # 版心列
+        # 版式溢出：半叶 9 列，char 标了第 10 列
+        self.assertEqual(G.layout_overflow({"pages": [page]}, 9, None, 9), [])
+        self.assertEqual(G.layout_overflow({"pages": [page]}, 9), ["p1 第10、11、12、13、14、15、16、17、18、19列（版式 9 列）"])
+
+    def test_script_norm_and_simp(self):
+        char, _L = _layers()
+        first = char["pages"][0]["columns"][0]["cells"][0]
+        norm = {"items": [{"a": first["a"], "u": first.get("u"), "c": first["c"], "t": "孑"}]}
+        try:
+            n_norm, _ = G.apply_script(char, norm, "norm")
+            self.assertEqual(n_norm, 1)
+            self.assertEqual(G.cell_char(first), "孑")
+        finally:
+            G.GLYPH.clear()
+        try:
+            import opencc  # noqa: F401
+        except ImportError:
+            return
+        try:
+            G.apply_script(char, None, "simp")
+            self.assertIn("续", "".join(G.cell_char(c) for _p, _c, c in C.iter_cells(char)))
+        finally:
+            G.GLYPH.clear()
+
+    def test_select_chapters(self):
+        index = {"chapters": [{"file": f, "char_file": f + ".char.json"} for f in ("01", "02", "03")]
+                 + [{"file": "04"}]}
+        self.assertEqual([c["file"] for c in G.select_chapters(index, "all")], ["01", "02", "03"])
+        self.assertEqual([c["file"] for c in G.select_chapters(index, "01-02,03")], ["01", "02", "03"])
+        with self.assertRaises(SystemExit):
+            G.select_chapters(index, "04")
+
+    def test_place_marks(self):
+        try:
+            G.set_place_marks("double")
+            self.assertEqual(G.line_cmd({"type": "place"}), r"\地名号")
+        finally:
+            G.set_place_marks("single")
+        self.assertEqual(G.line_cmd({"type": "place"}), r"\专名号")
 
 
 if __name__ == "__main__":

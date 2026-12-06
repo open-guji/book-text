@@ -19,7 +19,7 @@
 | `2026-09-表格记法方案.md` | `:::table` 表格记法（宋史已上线） |
 | `2026-10-图片格与插图设计.md`、`图片格样例/` | 文本中插入图片：图片格（占一格的图形）与插图块；char `fig`、cord `marks.figure`、新文件 `NNN.fig.json`（GUJI-737，10-23 已评审） |
 | `2026-12-从book-text导出各种格式.md` | 现有导出路子一览（2026-12-04 盘点）：book-text `original_char`→lines/rich（derived 分支）、网站下载（book-text-util，三格式×三字形）、guji-manager 上游（cv 产物→char/cord、LLM 标点专名、reflow、维基文库）、各格式保留哪些信息、几处口径不一致 |
-| `2026-12-book-text生成luatex-cn.md` | char＋punct＋entity 直接生成 luatex-cn 能编译的 .tex：digital（分行、逐格复刻）与 full（分段）两版的映射表、验证方法与结果、缺口（GM5 排版研究，原型 `scripts/book-text/gen_luatex.py`） |
+| `2026-12-book-text生成luatex-cn.md` | char＋punct＋entity 直接生成 luatex-cn 能编译的 .tex：digital（分行、逐格复刻）与 full（分段）两版的映射表、验证方法与结果、缺口（GM5 排版研究，代码 2026-12-06 起在 open-guji/book-text-util `python/`） |
 
 ## 专名/ 专名判准与规则（GUJI-44）
 `修订判准-试点后.md`（`entity_postprocess.py` 的依据）、`消歧规则.md`、`补标判读规则.md`、`专名标注格式契约-草稿.md`。建档清单、建档结果、不建档清单、试点差异清单、总计划与分块、`data/` 等过程记录已清理，需要时从清理前的提交取（见 git 历史）。

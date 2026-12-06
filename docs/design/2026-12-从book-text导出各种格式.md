@@ -60,7 +60,7 @@ lines.md ─► ⑥ guji-manager reflow / reading_layout / wikisource ──► 
 - 文件头写 YAML front matter（guji-markdown 0.4）：书名、册、格式、字形、各层版本号。
 - 网站一侧只接取数（`kaiyuanguji-web nextjs/src/lib/export/download.ts`，另插入缺页说明 `insertGapNotes`）。
 
-### ③ 本次新增：`gen_luatex.py` → luatex-cn .tex
+### ③ 本次新增：`gen_luatex.py` → luatex-cn .tex（2026-12-06 起迁到 book-text-util `python/`，`python -m book_text_util luatex gen`）
 
 见 `2026-12-book-text生成luatex-cn.md`（文档二）。一句话：digital 版逐列复刻原书（`ltc-guji-digital`），full 版按段语义排版（`ltc-guji`），都保留小注、标点、专名号、书名号、抬头。
 

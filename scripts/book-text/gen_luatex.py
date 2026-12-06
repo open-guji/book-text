@@ -17,7 +17,8 @@
 
 锚点：punct 按 `u`（无 `u` 退回 `anchor`），entity 按 `u_start`／`u_end`（退回 `anchor.start/end`），
 与 guji-format 00 §4.7「以 u 为准」一致。阙文、无法识别字出 `\\缺字`（□），残字出推测字，
-组字出近似字，图片格出 □。
+组字出近似字，图片格出 □（`--figures` 时接 fig.json 出 `\\行内图`，要 luatex-cn #257）。
+版心：一级标题（卷题）处出 `\\章节标记{卷名}`，版心换卷名、叶码从一起算（要 luatex-cn #260）。
 
 用法：
     gen_luatex.py <original 目录> --chapter 02 --mode digital [--pages 1-36] [--no-punct] [--no-entity] -o out.tex
@@ -126,8 +127,13 @@ class Layers:
         return self.pos[id(cell)]
 
 
+FIG_PATHS = {}      # fig id → 图文件绝对路径（--figures 时由 main 从 fig.json 填）
+
+
 def glyph_tex(cell):
-    """一格的字（不含标点）。"""
+    """一格的字（不含标点）。图片格有图文件时出 \\行内图（luatex-cn #257 起），否则同阙文出 □。"""
+    if cell.get("fig") is not None and cell["fig"] in FIG_PATHS:
+        return r"\行内图{" + FIG_PATHS[cell["fig"]] + "}"
     if cell.get("lacuna") or cell.get("unk") is not None or cell.get("fig") is not None:
         return r"\缺字{}"
     return esc(cell["c"])
@@ -176,6 +182,15 @@ def digital_cell(cell, L, punct, pad=""):
     return (cell, pad, glyph_tex(cell), post)
 
 
+def chapter_marker(L, cells):
+    """列里有一级标题（带 label）的首字 → `\\章节标记{卷名}`：版心换卷名，叶码从 1 重新起算。"""
+    for c in cells:
+        h = L.headings.get(L.index(c))
+        if h and len(h.get("mark", "")) == 1 and h.get("label"):
+            return r"\章节标记{" + esc(h["label"]) + "}"
+    return ""
+
+
 def digital_column(column, L, punct, entity):
     """一列 → 一行源码。"""
     cells = column.get("cells") or []
@@ -214,7 +229,7 @@ def digital_column(column, L, punct, entity):
                 g = 1 if gc == -1 else gc + 1
             txt = join_items(items, L, entity)
             body.append(r"\单行夹注{" + txt + "}" if kind == "solo" else txt)
-    return head + "".join(body)
+    return chapter_marker(L, cells) + head + "".join(body)
 
 
 def render_digital(char, L, *, ncol, pages=None, punct=True, entity=True):
@@ -338,7 +353,7 @@ def paragraph_tex(para, L, *, punct_all, judou, entity):
     return opt, "".join(parts)
 
 
-def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True):
+def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True, heading_style="section"):
     out = []
     for para in paragraphs(char, L, pages):
         h = para["heading"]
@@ -346,16 +361,20 @@ def render_full(char, L, *, pages=None, punct_all=True, judou=False, entity=True
         out.append(f"% p{para['page']}" + (f" 标题{len(h['mark'])}级" if h else ""))
         if h and len(h["mark"]) == 1 and h.get("label"):
             out.append(r"\章节标记{" + esc(h["label"]) + "}")      # 版心换卷名（\chapter 在正文里会出一列字）
-        out.append(r"\begin{段落}[" + opt + "]")
-        out.append(body + "%")
-        out.append(r"\end{段落}")
+        cmd = {2: r"\section", 3: r"\subsection"}.get(len(h["mark"])) if h and heading_style == "section" else None
+        if cmd:                                    # 二、三级标题走 luatex-cn 的标题样式（\sectionSetup 调字号缩进）
+            out.append(cmd + "{" + body + "}")
+        else:
+            out.append(r"\begin{段落}[" + opt + "]")
+            out.append(body + "%")
+            out.append(r"\end{段落}")
         out.append("")
     return "\n".join(out)
 
 
 # ── 核对：digital 编译出来的每个字是否落在 char 记的格上 ─────────────────────
 
-def verify_digital(char, layout, *, ncol, pages=None):
+def verify_digital(char, layout, *, ncol, pages=None, skip_fig=False):
     """layout：luatex-cn `ENABLE_EXPORT=1` 导出的 `*-layout.json`。按半叶顺序把版面上的字（页、列、格、
     夹注左右）与 char 逐格比对，返回 (总格数, 对上的格数, 前 20 处差异)。版心列、U+3000 占位不算。"""
     want = {}
@@ -363,6 +382,8 @@ def verify_digital(char, layout, *, ncol, pages=None):
     for k, page in enumerate(seq):
         for col in page.get("columns") or []:
             for c in col.get("cells") or []:
+                if skip_fig and c.get("fig") is not None:
+                    continue                               # 行内图在 layout 里没有字
                 m = _KEY.match(c["a"])
                 sub = {"a": 1, "b": 2}.get(m.group(4))
                 if c.get("lane") == "solo":
@@ -437,6 +458,10 @@ def main(argv=None):
     ap.add_argument("--judou", action="store_true", help="full：句读模式（标点画在字旁，不占格）")
     ap.add_argument("--book-marks", choices=("both", "wavy", "brackets"), default="wavy",
                     help="书名：wavy 波浪线（去《》）、brackets 只出《》、both 都出；full 才有《》")
+    ap.add_argument("--figures", action="store_true",
+                    help="图片格接同章 fig.json 的图，出 \\行内图（要 luatex-cn #257 起）；缺省出 □")
+    ap.add_argument("--heading-style", choices=("section", "paragraph"), default="section",
+                    help="full：二、三级标题用 \\section／\\subsection（默认），或仍出独立段")
     ap.add_argument("--fonts", default="TW-Kai, Jigmo, Jigmo2")
     ap.add_argument("--title", help="书名（book-text 不存书名，在 book-index；缺省只认四库总目）")
     ap.add_argument("-o", "--out", required=True)
@@ -458,9 +483,16 @@ def main(argv=None):
     L = Layers(char, punct, None if a.no_entity else entity)
     L.drop_book_brackets = a.book_marks == "wavy" and not a.no_entity
     pages = parse_pages(a.pages)
+    if a.figures:
+        fig_path = os.path.join(od, ch.get("fig_file") or f"{a.chapter}.fig.json")
+        fig = json.load(open(fig_path, encoding="utf-8")) if os.path.exists(fig_path) else {}
+        for f in fig.get("figures") or []:
+            path = os.path.join(od, f.get("file") or "")
+            if f.get("file") and os.path.exists(path):
+                FIG_PATHS[f["id"]] = os.path.abspath(path).replace(os.sep, "/")
     if a.verify:
         n, ok, diffs, extra = verify_digital(char, json.load(open(a.verify, encoding="utf-8")),
-                                             ncol=a.n_column, pages=pages)
+                                             ncol=a.n_column, pages=pages, skip_fig=bool(FIG_PATHS))
         print(f"格位核对：char {n} 格，版面对上 {ok} 格（{ok / max(n, 1):.4%}），版面多出 {extra} 格")
         for d in diffs:
             print("  差异 页{} 列{} 格{} 子列{}：char「{}」版面「{}」".format(*d))
@@ -481,7 +513,7 @@ def main(argv=None):
                               entity=not a.no_entity)
     else:
         body = render_full(char, L, pages=pages, punct_all=not a.no_punct, judou=a.judou,
-                           entity=not a.no_entity)
+                           entity=not a.no_entity, heading_style=a.heading_style)
     tex = preamble(a.mode, meta, judou=a.judou, fonts=a.fonts) + "\n" + body + "\n" + \
         r"\end{正文}" + "\n" + r"\end{document}" + "\n"
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:

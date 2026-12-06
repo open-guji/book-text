@@ -51,6 +51,23 @@ class DigitalTest(unittest.TestCase):
         self.assertNotIn(r"\换半页", tex)
 
 
+    def test_chapter_marker_and_figure(self):
+        char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+        punct = {"punctuations": PUNCT["punctuations"] + [
+            {"anchor": "3:1:1", "mark": "#", "kind": "heading", "pos": "before", "label": "卷一　經部一"}]}
+        L = G.Layers(char, punct, ENTITY)
+        L.drop_book_brackets = True
+        char["pages"][0]["columns"][3]["cells"][0]["fig"] = "f3-4-1"
+        G.FIG_PATHS["f3-4-1"] = "/x/fig/01/f3-4-1.png"
+        try:
+            lines = G.render_digital(char, L, ncol=9).splitlines()
+        finally:
+            G.FIG_PATHS.clear()
+        # 一級標題所在列開頭出 \章节标记：版心換卷名、葉碼重起
+        self.assertEqual(lines[1], r"\章节标记{卷一　經部一}子夏易傳十一卷")
+        self.assertTrue(lines[4].startswith(r"\缩进[1]\行内图{/x/fig/01/f3-4-1.png}"), lines[4])
+
+
 class FullTest(unittest.TestCase):
     def test_paragraphs(self):
         char, L = _layers()
@@ -66,6 +83,18 @@ class FullTest(unittest.TestCase):
         char, L = _layers()
         tex = G.render_full(char, L, judou=True, entity=False)
         self.assertIn("王弼續文；", tex)
+
+    def test_heading_style(self):
+        char = C.make_char(C.parse_lines_md(LINES_MD), "x", "01", "1.0.0")
+        punct = {"punctuations": PUNCT["punctuations"] + [
+            {"anchor": "3:1:1", "mark": "##", "kind": "heading", "pos": "before"},
+            {"anchor": "3:1:7", "mark": "", "kind": "break"}]}
+        L = G.Layers(char, punct, ENTITY)
+        L.drop_book_brackets = True
+        tex = G.render_full(char, L)
+        self.assertIn(r"\section{子夏易傳十一卷}", tex)       # 二級標題走 luatex-cn 標題樣式
+        tex = G.render_full(char, L, heading_style="paragraph")
+        self.assertNotIn(r"\section", tex)
 
 
 if __name__ == "__main__":

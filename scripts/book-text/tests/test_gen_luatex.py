@@ -110,6 +110,9 @@ class MoreTest(unittest.TestCase):
         self.assertEqual([h[1] for h in hs], ["a", "b"])
         self.assertEqual([c["col"] for c in hs[1][2]], list(range(1, 10)))   # 左半叶列号从 1 起
         self.assertEqual([c["col"] for c in hs[0][3]], [10])                  # 版心列
+        # 版式溢出：半叶 9 列，char 标了第 10 列
+        self.assertEqual(G.layout_overflow({"pages": [page]}, 9, None, 9), [])
+        self.assertEqual(G.layout_overflow({"pages": [page]}, 9), ["p1 第10、11、12、13、14、15、16、17、18、19列（版式 9 列）"])
 
     def test_script_norm_and_simp(self):
         char, _L = _layers()

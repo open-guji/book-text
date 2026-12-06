@@ -96,6 +96,19 @@ def detect_layout(char):
     return ncol, nchar, False
 
 
+def layout_overflow(char, ncol, pages=None, spread_ncol=None):
+    """版式溢出：某半叶的列数多于 ncol（多是 char 列号标错，少数是原书本就挤了一列）。
+    digital 版面每半叶只有 ncol 列，多出的列会挤到下一半叶，核对对不上。
+    （某列格号大于每列字数不算：职名表之类两截排的页格号另计，版面照样放得下。）
+    → ["p100 第10列（版式 9 列）", …]"""
+    out = []
+    for page, half, cols, _mid in halves(char, pages, spread_ncol):
+        over = sorted({c["col"] for c in cols if c.get("cells") and c["col"] > ncol})
+        if over:
+            out.append(f"p{page['page']}{half} 第{'、'.join(map(str, over))}列（版式 {ncol} 列）")
+    return out
+
+
 def halves(char, pages=None, spread_ncol=None):
     """按读序逐半叶：[(扫描页, 半叶标记, 该半叶的列表（列号从 1 起）, 版心列)]。
     spread_ncol：一张扫描图是整个对开叶时的半叶列数——右半叶第 1～n 列，第 n+1 列是版心，左半叶第 n+2～2n+1 列。"""
@@ -642,6 +655,11 @@ def main(argv=None):
         a.n_column = (a.n_column - 1) // 2
     spread_ncol = a.n_column if spread else None
 
+    overflow = [f"{v['ch']['file']} {o}" for v in vols
+                for o in layout_overflow(v["char"], a.n_column, pages, spread_ncol)]
+    for o in overflow[:20]:
+        print("版式溢出:", o, file=sys.stderr)
+
     if a.verify:
         v = vols[0]
         layout = json.load(open(a.verify, encoding="utf-8"))
@@ -663,7 +681,8 @@ def main(argv=None):
         for d in diffs:
             print("  差异 页{} 列{} 格{} 子列{}：char「{}」版面「{}」".format(*d))
         with open(a.out, "w", encoding="utf-8") as f:
-            json.dump({"cells": n, "matched": ok, "extra": extra, "diffs": diffs}, f, ensure_ascii=False, indent=1)
+            json.dump({"cells": n, "matched": ok, "extra": extra, "diffs": diffs, "overflow": overflow},
+                      f, ensure_ascii=False, indent=1)
         return 0 if ok == n and not extra else 1
 
     one = vols[0]["ch"] if len(vols) == 1 else None

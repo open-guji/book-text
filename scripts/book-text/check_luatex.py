@@ -56,7 +56,8 @@ def check_one(od, chapter, mode, work, env, extra_args):
     r = json.load(open(rep, encoding="utf-8"))
     res = {"chapter": chapter, "mode": mode, "pages": int(pages.group(1)), "seconds": round(secs, 1)}
     if mode == "digital":
-        res.update(cells=r["cells"], matched=r["matched"], extra=r["extra"], diffs=r["diffs"][:20])
+        res.update(cells=r["cells"], matched=r["matched"], extra=r["extra"], diffs=r["diffs"][:20],
+                   overflow=r.get("overflow") or [])
         res["status"] = "通过" if r["matched"] == r["cells"] and not r["extra"] else "有差异"
     else:
         res.update(chars=r["chars"], missing=r["missing"], extra=r["extra"])
@@ -70,6 +71,8 @@ def summary_line(r):
     if r["mode"] == "digital":
         pct = r["matched"] / max(r["cells"], 1)
         detail = f"{r['matched']} / {r['cells']} 格（{pct:.2%}），版面多出 {r['extra']} 格"
+        if r.get("overflow"):
+            detail += "；char 版式溢出：" + "；".join(r["overflow"][:3])
     else:
         detail = f"{r['chars']} 字，缺 {sum(r['missing'].values())}，多出非标点 {sum(r['extra'].values())}"
     return f"| {r['chapter']} | {r['mode']} | {r['status']} | {r['pages']} 页，{r['seconds']} 秒 | {detail} |"

@@ -1,7 +1,9 @@
 # book-text → luatex-cn .tex：设计与原型（2026-12-04）
 
 > GM5 排版研究 · 文档二。目标：从 book-text 一册的完整信息（char ＋ punct ＋ entity）直接生成 luatex-cn 能编译的 .tex，**先出 digital（分行、逐列复刻原书），再出 full（分段、语义排版）**，尽量保留小注、标点、专名号、书名号、抬头。
-> 原型：book-text `scripts/book-text/gen_luatex.py`（含单测 `tests/test_gen_luatex.py`）。样张用四库总目（`96mid1ogzk`，殿本，半叶 9 列 × 21 字）。
+> **代码位置（2026-12-06 起）**：open-guji/book-text-util 的 `python/`（包 `book_text_util`，按模块拆成 data／glyph／luatex，测试、例子都在那里；结构见该目录 README）。本文里的 `gen_luatex.py --x`、`check_luatex.py` 依次对应 `python -m book_text_util luatex gen --x`、`… luatex check`，核对 `--verify` 改为子命令 `luatex verify`。原型 `scripts/book-text/gen_luatex.py` 已删。
+>
+> **标点（2026-12-06 Sheldon 定）**：古籍标点不占格。full 版缺省改句读模式（只出 。，、；：？！ 画在字旁）；原来的标点各占一格改为 `--punct-style occupy`。样张用四库总目（`96mid1ogzk`，殿本，半叶 9 列 × 21 字）。
 
 ## 一、结论
 
@@ -161,19 +163,19 @@ full：
 ## 附：怎么跑
 
 ```bash
+export PYTHONPATH=<book-text-util>/python/src      # 或 pip install -e <book-text-util>/python
+S=Book/g/z/k/96mid1ogzk/default
 # 生成
-python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 02 --mode digital --pages 1-36 -o j1d.tex
-python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 02 --mode full   --pages 1-36 -o j1f.tex
+python3 -m book_text_util luatex gen $S --chapter 02 --mode digital --pages 1-36 -o j1d.tex
+python3 -m book_text_util luatex gen $S --chapter 02 --mode full    --pages 1-36 -o j1f.tex
 # 编译（TeX Live 2026 + luatex-cn；字体经 OSFONTDIR 指到 luatex-cn 的 test/fonts）
-OSFONTDIR=<luatex-cn>/test/fonts ENABLE_EXPORT=1 lualatex -interaction=nonstopmode j1d.tex
-# digital 逐格核对（full 同样加 --verify，做逐字核对）
-python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 02 --mode digital --pages 1-36 \
-    -o j1d-verify.json --verify j1d-layout.json
+OSFONTDIR=<luatex-cn>/test/fonts ENABLE_EXPORT=1 lualatex -halt-on-error j1d.tex
+# digital 逐格核对（full 同样，做逐字核对）
+python3 -m book_text_util luatex verify $S --chapter 02 --mode digital --pages 1-36 j1d-layout.json
 # 全书一键：生成、编译、核对两版
-python3 scripts/book-text/check_luatex.py Book/g/z/k/96mid1ogzk/default --figures --fonts-dir <luatex-cn>/test/fonts \
-    --gen-args "--place-marks double" --json report.json
+python3 -m book_text_util luatex check $S --figures --place-marks double --fonts-dir <luatex-cn>/test/fonts --json report.json
 # 简体全书一册、带目录
-python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter all --mode full --toc --script simp -o all.tex
+python3 -m book_text_util luatex gen $S --chapter all --mode full --toc --script simp -o all.tex
 ```
 
 云端装环境的做法：TeX Live 2026 `scheme-basic` 加 luatex-cn 依赖包，luatex-cn 源码目录软链到 `$TEXMFHOME/tex/latex/luatex-cn`，`sh scripts/download_test_fonts.sh` 下字体。

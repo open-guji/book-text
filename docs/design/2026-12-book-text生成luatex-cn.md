@@ -114,13 +114,14 @@ full：
 
 ## 六、缺口与要定的事
 
-1. **地名双线**：现代古籍整理里地名常用双直线，luatex-cn 只有直线（专名号）和波浪线（书名号）。要不要分？分的话要给 luatex-cn 加一种线型。原型暂时人、地、官、朝一律直线。
-2. **扩展 H 区字缺字体**：第 01 册「𲄳」（U+32133）在 TW-Kai、Jigmo、Jigmo2 里都没有（要 Jigmo3），luatex-cn 字体清单还没有 Jigmo3；缺字时字形宽度不对，后面串位。要么 luatex-cn 字体清单加 Jigmo3，要么生成器对没字形的字出 `\缺字`／组字图。
-3. **书名、版式参数不在 book-text**：书名在 book-index，半叶列数、每列字数在册配置。原型缺省 9×21 和四库书名，`--title`、`--n-column`、`--n-char` 可改；接入时应从 D1 的册配置取。
+1. **地名双线**（2026-12-06 已做）：luatex-cn #262 加了双直线 `\地名号`（`\线标[类型=double]`）。生成器 `--place-marks double` 时 entity 的 place 出 `\地名号`，缺省仍与人名同画单线。
+2. **扩展 H 区字缺字体**（2026-12-06 已做）：第 01 册「𲄳」（U+32133）要 Jigmo3。luatex-cn #261 把 Jigmo3 加进字体清单和 `Jigmo` 别名（可选成员，缺了只警告），`\设置字体族{TW-Kai, Jigmo, Jigmo2}` 这种列表里的别名也展开。01 册逐格 24344 → 24371/24374，剩下 3 格是第 100 页名单那面有第 10 列（数据超出 9 列版框）。
+3. **书名、版式参数**（2026-12-06 已做）：书名从 book-index 取（`--book-index`，缺省环境变量 `BOOK_INDEX` 或本仓旁边的 book-index 克隆）；半叶列数取各页最大列号的众数，每列字数取各列末格格号的众数；一张扫描图是整个对开叶（列数为奇数且 ≥15，如北行日錄 19 = 9＋版心＋9）就拆成两个半叶、跳过版心列。`--title`、`--n-column`、`--n-char`、`--spread`、`--template` 仍可手给。
 4. **版心**（2026-12-06）：两版都在一级标题（带 label 的卷题）处出 `\章节标记{卷名}`，版心中部换成卷名、叶码从一重新起算。四库总目各卷都从奇数扫描页（右半叶）起，所以 digital 的叶码与原书版心叶码一致（05 册卷九首叶核对过）。要 luatex-cn #260（修了「换篇后叶码重起、篇名不换」）。char 的 `label`（原书叶码）四库总目没有填；哪本书有了，再照 label 出叶码（luatex-cn 现在只有全文档一个的 `\版心页码`，逐页要先给 luatex-cn 加命令）。
 5. **full 的标题层级**（2026-12-06 已做）：一级标题出 `\章节标记{}` 换版心卷名；二级标题出 `\section{}`，三级出 `\subsection{}`（含书名＋夹注，四库总目卷一一～八页编译核对通过），字号缩进用 `\sectionSetup` 调；`--heading-style paragraph` 退回独立段。
 6. **还没用上的层**：norm（规范字，四库现在是空表）、字形转换（通行繁体、简体，网站下载已有）、图片格的图（`--figures` 时接同章 `fig.json`，出 `\行内图{图文件}`，占一格、随列走，正文、夹注都行；要 luatex-cn #257。缺省仍出 □，免得旧版 luatex-cn 编译不过。05 册 digital 逐格核对 28914/28914，图片格不计）、残字的标记（现在直接出推测字，不提示）。
-7. **全书规模**：现在一次一章（一册）；全书要拼章、出目录。
+7. **全书规模**（2026-12-06 已做）：`--chapter` 收 `01,03`、`01-05`、`all`，多章拼成一份（digital 各章从新半叶起）；full 加 `--toc` 在正文前出目录（一、二级标题，`toc:false` 的不收；luatex-cn 还没有目录命令，只列名目不带页码）。
+8. **字形**（2026-12-06 已做）：`--script norm` 照 norm.json 异体归一（通行繁体），`--script simp` 再 OpenCC t2s（简体，按列整串转，字数不变才逐格对回，否则逐字转，格位不动）；书名、卷名一起转。现有各书 norm 都是空表，通行繁体暂时等于原书。
 
 ## 七、下一步建议
 
@@ -130,6 +131,33 @@ full：
 4. digital 逐格核对做成 book-text 的定期检查（每次 char 升版都编译一遍核对）。
 5. 换一本非四库版式的书（每列字数不同、白口、有界栏差异）试模板映射。
 
+## 八、2026-12-06 续：更多书、全书核对、luatex-cn 修的 bug
+
+**luatex-cn 这一轮的 PR**（都已合或待合）：#257 `\行内图`；#260 换篇后版心篇名不换；#261 Jigmo3、列表里的别名展开；#262 `\地名号`；#264 `\抬头[-1]` 拼出 Lua 注释 `--1`；#265 digital 里 `\换半页` 后首列只有一个抬头字（`\缩进[-1]聖`）时，该列行末被吞、下一列并进来（不带 `-halt-on-error` 时照样出 PDF、只是那列位置错，以前的「零错误」其实漏看了这条；full 版段内比本段低的列都会出 `\抬头[-N]`，每册都有）。
+
+**换书试映射**（各取第一章，`--place-marks double`，luatex-cn 上述 PR 合在一起）：
+
+| 书 | 版式（自动量） | digital 逐格 | full |
+|---|---|---|---|
+| 欽定全唐文 `995ejelvk0` 001 | 9×20 | 23589/23589 | 编译过 |
+| 史記 `988g3f0wsu` 01 | 8×21 | 11770/11770 | 编译过 |
+| 朱楓林集 `98y6h42f41` | 9×20 | 13636/13636 | 逐字 13636，缺 0 |
+| 北行日錄 `988g7gsqhd` | 对开 19 列 → 9×21 | 18281/18282 | 逐字 18282，缺 0 |
+| 脈經 `99k3i35yww` | 12×20 | 11356/11370 | 编译过 |
+
+北行日錄差的 1 格：char 是兼容区「著」U+FA5F，排出来是 U+8457（字体把兼容字映到统一字，full 的逐字核对按 NFC 比所以不算差）。脈經差的 14 格在第 30 页第 7 列：夹注 `9b` 与正文 `9` 同格、`17b` 与 `17` 同格，是 char 本身的格位冲突，digital 核对正好把它挑出来。
+
+**全书核对**：`scripts/book-text/check_luatex.py <版本目录>` 一条命令逐章生成 digital、full，编译，核对，出 Markdown 表（`--json` 另存）。
+
+**《四库全书总目》全书 99 章**（`--figures --place-marks double`，`-halt-on-error`）：
+
+- full：99 章全部编译通过，逐字核对 2,608,798 字，缺 0、多出非标点 0。
+- digital：97 章逐格全对；共 2,608,798 格对上 2,608,699 格。两处差异：
+  - 卷一百六（49 章）第 161 叶差 96 格：luatex-cn 的 bug，见 #265，修后该叶对上。
+  - 卷首（01 章）第 100 叶差 3 格：char 在这一半叶标了第 10 列（版式 9 列），是数据问题。生成器现在会报「版式溢出」（核对表也带上）；6 部有 char 的书只查出这一处。
+- 另：职名表一类两截排的页，正文格号可到 30 以上（大于每列 21 格），版面照样放得下，核对也全对，不算溢出。
+
+
 ## 附：怎么跑
 
 ```bash
@@ -138,9 +166,14 @@ python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 
 python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 02 --mode full   --pages 1-36 -o j1f.tex
 # 编译（TeX Live 2026 + luatex-cn；字体经 OSFONTDIR 指到 luatex-cn 的 test/fonts）
 OSFONTDIR=<luatex-cn>/test/fonts ENABLE_EXPORT=1 lualatex -interaction=nonstopmode j1d.tex
-# digital 逐格核对
+# digital 逐格核对（full 同样加 --verify，做逐字核对）
 python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter 02 --mode digital --pages 1-36 \
     -o j1d-verify.json --verify j1d-layout.json
+# 全书一键：生成、编译、核对两版
+python3 scripts/book-text/check_luatex.py Book/g/z/k/96mid1ogzk/default --figures --fonts-dir <luatex-cn>/test/fonts \
+    --gen-args "--place-marks double" --json report.json
+# 简体全书一册、带目录
+python3 scripts/book-text/gen_luatex.py Book/g/z/k/96mid1ogzk/default --chapter all --mode full --toc --script simp -o all.tex
 ```
 
 云端装环境的做法：TeX Live 2026 `scheme-basic` 加 luatex-cn 依赖包，luatex-cn 源码目录软链到 `$TEXMFHOME/tex/latex/luatex-cn`，`sh scripts/download_test_fonts.sh` 下字体。

@@ -83,8 +83,8 @@ def map_cell(cells_old, cells_new, anchor):
 def check_file(base, char_path):
     pref = char_path[: -len(".char.json")]
     old_c = git_json(base, char_path)
-    if old_c is None:
-        return [], []
+    if old_c is None or not os.path.exists(os.path.join(ROOT, char_path)):
+        return [], []   # 新增，或已删除／改名后的旧名（章号改位数 002→2 后未提交时旧名已删，以前会在这里崩且不打明细）
     with open(os.path.join(ROOT, char_path), encoding="utf-8") as f:
         new_c = json.load(f)
     old_p = git_json(base, pref + ".punct.json")

@@ -222,3 +222,13 @@ def test_finalize_trusts_u_over_key_and_seal_refuses():
         assert "定不了格" in str(ex)
     else:
         raise AssertionError("seal 应拒写")
+
+
+def test_retired_into_target_later_gone_may_become_gone():
+    """旧版 into 的目标后来自己也作废成 gone（换包重切）：旧 into 改记 gone 不算「作废记录被改」；目标还活着或只是别处时仍拦。"""
+    c = lambda a, u: {"a": a, "c": "x", "u": u}
+    old = char([c("1:1:1", 5)], u_max=6, u_retired=[{"u": 3, "into": 2}])
+    new = char([c("1:1:1", 5)], u_max=6, u_retired=[{"u": 3, "gone": True}, {"u": 2, "gone": True}])
+    assert not [s for s in subs(CU.continuity_problems(old, new)) if s.startswith("retired:changed")]
+    live = char([c("1:1:1", 5), c("1:1:2", 2)], u_max=6, u_retired=[{"u": 3, "gone": True}])
+    assert "retired:changed:3" in subs(CU.continuity_problems(old, live))

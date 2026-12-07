@@ -159,6 +159,9 @@ def continuity_problems(old, new):
         out.append((f"u={u} 旧版已作废，新版又出现在格 {live[u][1]}（作废的号永不复用）", f"revived:{u}"))
     for u, into in retired_map(old).items():
         if u in ret and ret[u] != into:
+            # 旧版 into 的目标后来自己也作废成 gone（换包重切）：并到哪里已无处可去，改记 gone 算同一件事
+            if ret[u] is None and into is not None and resolve(new, into) is None:
+                continue
             out.append((f"u_retired 里 u={u} 旧版是 {into!r}，新版改成 {ret[u]!r}（作废记录只增不改）", f"retired:changed:{u}"))
         elif u not in ret:
             out.append((f"u_retired 里 u={u} 新版删掉了（作废记录只增不改）", f"retired:changed:{u}"))

@@ -1,0 +1,33 @@
+name: notify-data-fast
+
+# book-text main 有新提交时，通知 kaiyuanguji-web 跑增量快路径（data-fast.yml）。
+# 原因：GitHub 的 schedule 在本组织常延迟数小时甚至漏跑（data.yml 号称每小时、实测约 6 小时一次），只靠定时发布会很慢。
+# data-fast 自己判定「只改章节」才走快路径，否则退出交给 data.yml 全量；它与全量共用写锁，全量在跑时让路，所以这里多次触发无害。
+# 需要仓库密钥 KYG_DISPATCH_TOKEN：对 open-guji/kaiyuanguji-web 有 Actions 写权限的令牌。没有该密钥时本作业只打印提示并成功退出。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Book/**'
+      - 'Work/**'
+      - 'index/**'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: notify-data-fast
+  cancel-in-progress: true
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: dispatch data-fast
+        env:
+          GH_TOKEN: ${{ secrets.KYG_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then echo "没有 KYG_DISPATCH_TOKEN 密钥，跳过（由定时兜底）"; exit 0; fi
+          gh api -X POST repos/open-guji/kaiyuanguji-web/actions/workflows/data-fast.yml/dispatches -f ref=main -f 'inputs[target]=production'
+          echo "已通知 data-fast"

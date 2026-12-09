@@ -80,7 +80,17 @@ jobs:
             *)        flag= ;;
           esac
           set -o pipefail
-          python3 scripts/daily_merge.py $flag 2>&1 | tee merge.log
+          # dev 在作业运行期间被别的线推了新提交会让 push 被拒（12-09 04:16 实测）；脚本从 fetch 起每步都幂等，直接重跑最多 3 次
+          : > merge.log
+          for i in 1 2 3; do
+            echo "=== daily_merge 第 $i 次 ===" | tee -a merge.log
+            python3 scripts/daily_merge.py $flag 2>&1 | tee -a merge.log
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" = 0 ]; then exit 0; fi
+            if ! tail -n 20 merge.log | grep -q 'fetch first\|non-fast-forward\|rejected'; then exit "$rc"; fi
+            sleep 20
+          done
+          exit 1
         # 退出码：0＝合了或无事可做；1＝冲突／检查没过／合并失败；2＝环境问题
 
       - name: 摘要

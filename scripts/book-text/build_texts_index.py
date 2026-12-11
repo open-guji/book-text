@@ -38,6 +38,23 @@ def write_json(path, obj):
         f.write('\n')
 
 
+def read_front_matter(path):
+    """读单篇 default.md 的 YAML 头（只含 key: value 单行；值可带 JSON 双引号）。"""
+    meta = {}
+    with open(path, encoding='utf-8') as f:
+        if f.readline().strip() != '---':
+            return meta
+        for line in f:
+            if line.strip() == '---':
+                break
+            k, _, v = line.rstrip('\n').partition(':')
+            v = v.strip()
+            if v.startswith('"'):
+                v = json.loads(v)
+            meta[k.strip()] = v
+    return meta
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', required=True)
@@ -63,6 +80,19 @@ def main():
             if os.path.isfile(os.path.join(vdir, 'index.json')) and OV.is_original_dir(vdir):
                 if OV.sync_headings(vdir):
                     nh += 1
+    # 单篇单文件条目（2026-12-11 用户定）：Work/<c1>/<c2>/<c3>/<id>/default.md，YAML 头＋正文，无 manifest／index.json
+    for f in sorted(glob.glob(os.path.join(a.root, 'Work/*/*/*/*/default.md'))):
+        d = os.path.dirname(f)
+        if os.path.isfile(os.path.join(d, 'manifest.json')):
+            continue
+        meta = read_front_matter(f)
+        oid = meta.get('work_id')
+        assert oid and oid == os.path.basename(d), f'{f}: work_id 与目录名不符'
+        buckets[shard(oid)][oid] = [{'key': 'default', 'kind': 'transcription', 'label': meta.get('source_name', '維基文庫'),
+                                     'chapters_total': 1,
+                                     **({'quality': meta['quality']} if meta.get('quality') else {}),
+                                     **({'script': meta['script']} if meta.get('script') else {})}]
+        n += 1
     # 防稀疏检出／缺文件：找到的条目远少于现有索引时拒绝覆盖（2026-10-25 #246 曾因稀疏检出把索引写成空 {}）
     old = 0
     for s in buckets:

@@ -81,6 +81,7 @@ jobs:
           esac
           set -o pipefail
           # dev 在作业运行期间被别的线推了新提交会让 push 被拒（12-09 04:16 实测）；脚本从 fetch 起每步都幂等，直接重跑最多 3 次
+          set +e   # 步骤默认 bash -e，管道一失败就整步退出，重试循环跑不到；这里手动判退出码
           : > merge.log
           for i in 1 2 3; do
             echo "=== daily_merge 第 $i 次 ===" | tee -a merge.log

@@ -68,6 +68,16 @@ def main():
         targets = changed_entries(args.base)
         print(f"改动条目 {len(targets)} 个" + (": " + ", ".join(t.split('/')[-1] for t in targets[:8]) if targets else ""))
 
+    # 单篇单文件条目（只有 default.md，无 manifest）：不走 V2，改走 validate_single_file.py（2026-12-11）
+    singles = [t for t in targets if t and os.path.isfile(os.path.join(ROOT, t, "default.md"))
+               and not os.path.isfile(os.path.join(ROOT, t, "manifest.json"))]
+    targets = [t for t in targets if t not in singles]
+    if singles or args.all:
+        r = sh(PY, "scripts/validate_single_file.py", ".", *(["--path"] + singles if not args.all else []))
+        report(f"单篇单文件校验 {len(singles) if not args.all else '全仓'} 个", r.returncode == 0,
+               "" if r.returncode == 0 else r.stdout[-300:])
+        if r.returncode != 0:
+            print(r.stdout[-1500:])
     bl = os.path.join(ROOT, "scripts", "format_baseline.json")
     for t in targets:
         cmd = [PY, "scripts/validate_text_format.py", ".", "--strict", "--baseline", bl]

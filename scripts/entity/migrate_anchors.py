@@ -33,15 +33,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from original_version import char_slots  # noqa: E402
 
 MACHINE_SOURCES = ("glm", "补标", "rule", "llm", "qwen")
-CELL_RE = re.compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]?)$")
-SHIFT_RE = re.compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]?)\.\.(-?\d+)([ab]?)$")
+CELL_RE = re.compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]{0,2})$")
+SHIFT_RE = re.compile(r"^(-?\d+):(-?\d+):(-?\d+)([ab]{0,2})\.\.(-?\d+)([ab]{0,2})$")
 
 
 def norm_id(s):
     """去掉 `volNN:` 之类的册前缀，只留 页:列:格[子列]。"""
     s = (s or "").strip()
     parts = s.split(":")
-    while parts and not re.match(r"^-?\d+[ab]?$", parts[0]):
+    while parts and not re.match(r"^-?\d+[ab]{0,2}$", parts[0]):
         parts = parts[1:]
     return ":".join(parts)
 

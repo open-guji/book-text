@@ -282,6 +282,8 @@ CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"
 CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"   # 有无法识别字 unk（guji-format 02 §4.9）
 CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"   # 有字格永久编号 u（guji-format 02 §4.10）
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
+CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"   # 有两字母子列（夹注里再夹双行小注，guji-format 02 §二）
+CORD_SCHEMA_URL_V03 = "https://open-guji.org/schema/cord/v0.3.json"
 FIG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FIG_MIME_EXT = {"image/png": ".png", "image/webp": ".webp", "image/svg+xml": ".svg"}
 FIG_MAX_BYTES = 1024 * 1024
@@ -465,7 +467,7 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
     cells, cols, out = char_fig_refs(char)
     used = set(cells) | set(cols)
     if used and char.get("$schema") not in (CHAR_SCHEMA_URL_V03, CHAR_SCHEMA_URL_V04, CHAR_SCHEMA_URL_V05,
-                                                CHAR_SCHEMA_URL_V06):
+                                                CHAR_SCHEMA_URL_V06, CHAR_SCHEMA_URL_V07):
         out.append((f"char 用了图片格／图列，$schema 应为 {CHAR_SCHEMA_URL_V03!r} 或更高，现为 {char.get('$schema')!r}", "char_schema"))
     if fd is None:
         if used:
@@ -489,7 +491,7 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
             for m in pg.get("marks") or []:
                 if isinstance(m, dict) and m.get("kind") == "figure":
                     cord_marks[m.get("fig")].append((pg.get("page"), m))
-        if cord_marks and cord.get("$schema") != CORD_SCHEMA_URL_V02:
+        if cord_marks and cord.get("$schema") not in (CORD_SCHEMA_URL_V02, CORD_SCHEMA_URL_V03):
             out.append((f"cord 用了 marks.figure，$schema 应为 {CORD_SCHEMA_URL_V02!r}", "cord_schema"))
     seen = set()
     for i, f in enumerate(figs):

@@ -45,7 +45,7 @@ _UNIT = re.compile(
     r"|(?P<ch>.)", re.S)
 _INNER = re.compile(r":zi\[(?P<zi>[^\]]*)\]|:tu\[[^\]]*\]\{id=(?P<tu>[^}]*)\}|(?P<gap>\[\[[^\]]*\]\])"
                     r"|□\{guess=(?P<guess>[^}]*)\}|(?P<ch>.)", re.S)
-_KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]?)$")
+_KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})$")   # 子列 0–2 个字母（两个＝夹注里再夹的双行小注，char v0.7）
 
 
 class FormatError(ValueError):
@@ -285,15 +285,79 @@ def parse_lines_md(text, cord=None):
 
 # ── char 读取 ───────────────────────────────────────────────────────────
 
+def cell_path(cell):
+    """格的子列路径（格位末尾的 a／b，0–2 个字母；guji-format 02 §二，char v0.7 起可两层）。显式 lane 时按 lane 推一层。"""
+    lane = cell.get("lane")
+    if lane in ("main", "solo"):
+        return ""
+    m = _KEY.match(cell.get("a") or "")
+    path = m.group(4) if m else ""
+    if lane in ("jz_r", "jz_l") and not path:
+        return "a" if lane == "jz_r" else "b"
+    return path
+
+
+def _has_nested(cells):
+    return any(len(cell_path(c)) > 1 for c in cells)
+
+
+def _nested_parts(cells, depth):
+    """第 `depth` 层的一串格（读序）→ [("cell", 格) | ("seg", 右列格串, 左列格串)]：更深一层的连续段收成 seg；
+    同一层里 b 之后又见 a 就是下一段（同 `_runs`）。"""
+    out, i = [], 0
+    while i < len(cells):
+        p = cell_path(cells[i])
+        if len(p) <= depth:
+            out.append(("cell", cells[i]))
+            i += 1
+            continue
+        j, seen_b = i, False
+        while j < len(cells) and len(cell_path(cells[j])) > depth:
+            ln = cell_path(cells[j])[depth]
+            if ln == "a" and seen_b:
+                break
+            seen_b = seen_b or ln == "b"
+            j += 1
+        seg = cells[i:j]
+        out.append(("seg", [c for c in seg if cell_path(c)[depth] == "a"], [c for c in seg if cell_path(c)[depth] == "b"]))
+        i = j
+    return out
+
+
+def _nested_lines(cells, depth, alts):
+    """分行稿：嵌套夹注写 `<右|左>`，逐层递归（同 cv／manager `guji_char_cord._nested_line`）。"""
+    out = []
+    for part in _nested_parts(cells, depth):
+        if part[0] == "cell":
+            out.append(_glyph(part[1], alts=alts))
+        else:
+            a, b = _nested_lines(part[1], depth + 1, alts), _nested_lines(part[2], depth + 1, alts)
+            out.append(f"<{a}|{b}>" if a and b else f"<{a}{b}>")
+    return "".join(out)
+
+
+def _nested_tokens(cells, depth, alts):
+    """rich：同上，但夹注不写 `|`，返回 [(片段, 字)]。"""
+    toks = []
+    for part in _nested_parts(cells, depth):
+        if part[0] == "cell":
+            toks.append((_glyph(part[1], alts=alts), part[1]["c"]))
+        else:
+            toks.append((_OPEN_JZ, ""))
+            toks += _nested_tokens(part[1], depth + 1, alts) + _nested_tokens(part[2], depth + 1, alts)
+            toks.append((_CLOSE_JZ, ""))
+    return toks
+
+
 def cell_lane(cell):
     """格的 lane：显式 `lane` 优先，否则按格位后缀 a／b 推出夹注，其余为 main。"""
     lane = cell.get("lane")
     if lane:
         return lane
-    a = cell["a"]
-    if a.endswith("a"):
+    path = cell_path(cell)                # 两层子列按**外层**定这一格属于哪一行（6ba 在外层左行）
+    if path.startswith("a"):
         return "jz_r"
-    if a.endswith("b"):
+    if path.startswith("b"):
         return "jz_l"
     return "main"
 
@@ -379,6 +443,8 @@ def _column_body(column, alts=None):
             out.extend(_glyph(c, alts=alts) for c in cells)
         elif kind == "solo":
             out.append(":jz[" + "".join(_glyph(c, True, alts) for c in cells) + "]" + SOLO_ATTR)
+        elif _has_nested(cells):
+            out.append(_nested_lines(cells, 0, alts))
         else:
             a = "".join(_glyph(c, alts=alts) for c in cells if cell_lane(c) == "jz_r")
             b = "".join(_glyph(c, alts=alts) for c in cells if cell_lane(c) == "jz_l")
@@ -435,6 +501,15 @@ def _render_tokens(char, break_after, alts=None):
                 toks.append((f"<!-- p{page['page']} -->", ""))
                 first = False
             for kind, cells in _runs(column["cells"]):
+                if kind == "jz" and _has_nested(cells):
+                    # 夹注里再夹双行小注（char v0.7）：外层段照旧可与上一条夹注合并，段内逐层写 < >
+                    nt = _nested_tokens(cells, 0, alts)        # [<, …, >]
+                    if toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after:
+                        toks.pop()
+                        nt = nt[1:]
+                    toks += nt
+                    idx += sum(1 for _, ch in nt if ch)
+                    continue
                 if kind == "jz":
                     if toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after:
                         toks.pop()                       # 与上一条夹注合并

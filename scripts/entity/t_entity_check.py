@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import cell_uid as CU  # noqa: E402
 
 SCHEMA_URL = "https://open-guji.org/schema/entity/v0.2.json"
-TYPES = {"work", "people", "place", "office", "dynasty", "reign", "other"}
+TYPES = {"work", "people", "place", "office", "collective", "dynasty", "reign", "other"}
 LEGACY = ("coarse", "reclass", "route_to", "entity_type")
 
 

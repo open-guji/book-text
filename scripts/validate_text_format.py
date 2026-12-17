@@ -1324,6 +1324,9 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 if line == "punct":
                     for msg, sub in OV.heading_problems(char, cd):
                         add(r_ov12, cf, f"{cf}: {msg}", sub=sub)
+                    # 每册 punct 至少一个标题符（2026-12-17 用户定；史记 42 册曾整本没有标题符与分段符，校验没拦住）
+                    if not any(isinstance(m, dict) and m.get("kind") == "heading" for m in (cd.get("punctuations") or [])):
+                        add(r_ov12, cf, f"{cf}: 册 {stem} punct 没有任何标题符（至少要有卷首／篇题标题符）", sub=f"{stem}:noheading")
                     want_heads = OV.extract_headings(char, cd)
                 v, ctv = cd.get("version"), cd.get("text_version")
                 vt, ctvt = OV.parse_version(v), OV.parse_version(ctv)

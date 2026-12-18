@@ -65,6 +65,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from zi_convert import classify as _zi_classify  # noqa: E402 — 复用 T26 组字分类，见 F-MD-11
 import original_version as OV  # noqa: E402 — original 三线版本号（T67 #400），见 F-OV-*
 import cell_uid as CU  # noqa: E402 — 字格永久编号 u（F-OV-18）
+import annotation_check as AC  # noqa: E402 — 叠格 .n（F-OV-20）、标注层（F-OV-21）
 
 sys.stdout.reconfigure(encoding="utf-8") if hasattr(sys.stdout, "reconfigure") else None
 
@@ -282,6 +283,7 @@ CHAR_SCHEMA_URL_V04 = "https://open-guji.org/schema/char/v0.4.json"
 CHAR_SCHEMA_URL_V05 = "https://open-guji.org/schema/char/v0.5.json"   # 有无法识别字 unk（guji-format 02 §4.9）
 CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"   # 有字格永久编号 u（guji-format 02 §4.10）
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
+CHAR_SCHEMA_URL_V08 = "https://open-guji.org/schema/char/v0.8.json"   # 有叠格后缀 .1/.2（圈十五）的章
 CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"   # 有两字母子列（夹注里再夹双行小注，guji-format 02 §二）
 CORD_SCHEMA_URL_V03 = "https://open-guji.org/schema/cord/v0.3.json"
 FIG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -467,7 +469,7 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
     cells, cols, out = char_fig_refs(char)
     used = set(cells) | set(cols)
     if used and char.get("$schema") not in (CHAR_SCHEMA_URL_V03, CHAR_SCHEMA_URL_V04, CHAR_SCHEMA_URL_V05,
-                                                CHAR_SCHEMA_URL_V06, CHAR_SCHEMA_URL_V07):
+                                                CHAR_SCHEMA_URL_V06, CHAR_SCHEMA_URL_V07, CHAR_SCHEMA_URL_V08):
         out.append((f"char 用了图片格／图列，$schema 应为 {CHAR_SCHEMA_URL_V03!r} 或更高，现为 {char.get('$schema')!r}", "char_schema"))
     if fd is None:
         if used:
@@ -781,10 +783,10 @@ def pointer_assets(ptr, pd, fetch, book=None, stem=None):
 
 
 ORIGINAL_SIDECAR_FILES = {"index.json", "CHANGES.md", "assets.json", "fig", "lineage"}  # fig/：图片目录（F-OV-13）；lineage/：格号对照表 revisions/*.tsv（swap book-text 落，A31 11-10）
-ORIGINAL_FILE_RE = re.compile(r"^\d+\.(char|cord|punct|entity|norm|fig|pending|char-edits|gaps)\.json$|^\d+\.(lines|rich)\.md$")
+ORIGINAL_FILE_RE = re.compile(r"^\d+\.(char|cord|punct|entity|norm|fig|annotation|pending|char-edits|gaps)\.json$|^\d+\.(lines|rich)\.md$")
 # NNN.char-edits.json（改字清单）是旁路文件：不在 index.json 声明，见 F-OV-15
 # index.json 章条目用 *_file 声明一册有哪些文件：有字段＝有文件，char_file 必填（ORIGINAL.md §二）
-ORIGINAL_FILE_FIELDS = ("char_file", "cord_file", "punct_file", "entity_file", "norm_file", "decision_file", "fig_file",
+ORIGINAL_FILE_FIELDS = ("char_file", "cord_file", "punct_file", "entity_file", "norm_file", "decision_file", "fig_file", "annotation_file",
                         "pending_file", "lines_file", "rich_file", "gaps_file")  # gaps_file：缺叶旁挂 NNN.gaps.json（guji-gaps/0.1，manager launch 按册 yaml gaps 写）
 CE_CHAPTER_TOP_KEYS = ("title", "sections", "meta")
 FR_REQUIRED_FIELDS = [
@@ -1141,6 +1143,14 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     r_ov18 = rule("F-OV-18", "HARD")
     # F-OV-19 非本书码位（见 noncanon_problems）
     r_ov19 = rule("F-OV-19", "HARD")
+    # F-OV-20 叠格后缀 .n（guji-format 02 §二，char v0.8／cord v0.4，2026-12-18）：从 .1 起连续、至少两项、读序相邻、不与无后缀的格并存，
+    #         有叠格的 char／cord $schema 写 v0.8／v0.4；cord 里叠格各有一框，自上而下、互不重叠。
+    r_ov20 = rule("F-OV-20", "HARD")
+    # F-OV-21 标注层 NNN.annotation.json（guji-format 11，2026-12-18）：形状与登记表、u 在 char 里且 anchor 同格、text 等于 char 拼接、
+    #         同 type＋kind 不重叠、role 与 text 对得上（stroke_count 解成 1–60 的整数、zeng 的 text 是「增」）。
+    #         F-OV-21s（SOFT）：circle 框了超过一个格号，多半是误检，只报告。
+    r_ov21 = rule("F-OV-21", "HARD")
+    r_ov21s = rule("F-OV-21s", "SOFT")
     _codepoints = load_codepoints()
     _known_reasons = pending_reasons()
     r_ov02s = rule("F-OV-02s", "SOFT")
@@ -1289,6 +1299,26 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 if not nerr and isinstance(nd, dict):
                     for msg, sub in CU.layer_u_problems(char, "norm", nd):
                         add(r_ov18, os.path.join(od, ch["norm_file"]), f"{os.path.join(od, ch['norm_file'])}: {msg}", sub=sub)
+            r_ov20["n_scanned"] += 1
+            for msg, sub in AC.stack_problems(char):
+                add(r_ov20, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
+            if ch.get("cord_file") and os.path.isfile(os.path.join(od, ch["cord_file"])):
+                kd2, kerr2 = jload(os.path.join(od, ch["cord_file"]))
+                if not kerr2 and isinstance(kd2, dict):
+                    for msg, sub in AC.stack_cord_problems(char, kd2):
+                        add(r_ov20, os.path.join(od, ch["cord_file"]), f"{os.path.join(od, ch['cord_file'])}: 册 {stem} {msg}", sub=f"{stem}:cord:{sub}")
+            ann_name = ch.get("annotation_file")
+            if ann_name and os.path.isfile(os.path.join(od, ann_name)):
+                apath = os.path.join(od, ann_name)
+                r_ov21["n_scanned"] += 1
+                ad2, aerr = jload(apath)
+                if aerr or not isinstance(ad2, dict):
+                    add(r_ov21, apath, f"{apath}: JSON 解析失败：{aerr}", sub=f"{stem}:parse")
+                else:
+                    for msg, sub in AC.annotation_problems(char, ad2):
+                        add(r_ov21, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
+                    for msg, sub in AC.annotation_warnings(char, ad2):
+                        add(r_ov21s, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
             r_ov19["n_scanned"] += 1
             for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
                 add(r_ov19, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")

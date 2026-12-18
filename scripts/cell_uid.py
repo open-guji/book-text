@@ -22,6 +22,7 @@ from __future__ import annotations
 
 CHAR_V06 = "https://open-guji.org/schema/char/v0.6.json"
 CHAR_V07 = "https://open-guji.org/schema/char/v0.7.json"   # 有两字母子列（夹注里再夹双行小注，6ba）的章；也带 u
+CHAR_V08 = "https://open-guji.org/schema/char/v0.8.json"   # 有叠格后缀（.1/.2，圈十五）的章；也带 u
 PUNCT_V04 = "https://open-guji.org/schema/punct/v0.4.json"
 ENTITY_V04 = "https://open-guji.org/schema/entity/v0.4.json"
 NORM_V03 = "https://open-guji.org/schema/norm/v0.3.json"
@@ -93,8 +94,8 @@ def u_problems(char):
     elif not _is_uint(umax, 0):
         out.append((f"u_max={umax!r} 不是 ≥0 的整数", "u_max:type"))
         umax = None
-    if char.get("$schema") not in (CHAR_V06, CHAR_V07):
-        out.append((f"用了 u，$schema 应为 {CHAR_V06}（有两字母子列的章 {CHAR_V07}），现为 {char.get('$schema')!r}", "schema"))
+    if char.get("$schema") not in (CHAR_V06, CHAR_V07, CHAR_V08):
+        out.append((f"用了 u，$schema 应为 {CHAR_V06}（有两字母子列的章 {CHAR_V07}，有叠格的章 {CHAR_V08}），现为 {char.get('$schema')!r}", "schema"))
     ret = char.get("u_retired")
     rmap = {}
     if ret is not None:
@@ -370,7 +371,7 @@ def set_top(char, umax, retired=None):
         char["u_max"] = umax
         if retired:
             char["u_retired"] = retired
-    char["$schema"] = CHAR_V07 if char.get("$schema") == CHAR_V07 else CHAR_V06
+    char["$schema"] = char.get("$schema") if char.get("$schema") in (CHAR_V07, CHAR_V08) else CHAR_V06
 
 
 def number_char(char, amap=None, umax=None, retired=None):

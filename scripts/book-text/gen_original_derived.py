@@ -81,9 +81,17 @@ def gen_chapter(od, ch):
         else:
             ent_path = os.path.join(od, ch.get("entity_file") or f"{stem}.entity.json")
             entity = OV.load_json(ent_path) if os.path.isfile(ent_path) else None
+            ann_name = ch.get("annotation_file")
+            ann_path = os.path.join(od, ann_name) if ann_name else None
+            annotation = OV.load_json(ann_path) if ann_path and os.path.isfile(ann_path) else None
+            stats = {}
             try:
-                out[f"{stem}.rich.md"] = C.render_rich(char, punct, entity, fig)
+                out[f"{stem}.rich.md"] = C.render_rich(char, punct, entity, fig, annotation, stats)
                 notes.append("rich.md" + ("（含实体）" if entity else "（无实体层）"))
+                if annotation:
+                    notes.append(f"标注 写出 {stats.get('ann_written', 0)} 条")
+                    for aid, why in stats.get("ann_dropped", ()):
+                        notes.append(f"标注 {aid} 没写进 rich（{why}；annotation.json 不受影响）")
             except C.FormatError as e:
                 # 伴生层还没跟上文本（锚点对不上）：只出 lines，等标点、实体修好再出 rich
                 notes.append(f"rich 未出（标点／实体锚点与 char 对不上：{e}）")

@@ -45,7 +45,7 @@ _UNIT = re.compile(
     r"|(?P<ch>.)", re.S)
 _INNER = re.compile(r":zi\[(?P<zi>[^\]]*)\]|:tu\[[^\]]*\]\{id=(?P<tu>[^}]*)\}|(?P<gap>\[\[[^\]]*\]\])"
                     r"|□\{guess=(?P<guess>[^}]*)\}|(?P<ch>.)", re.S)
-_KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})$")   # 子列 0–2 个字母（两个＝夹注里再夹的双行小注，char v0.7）
+_KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})(?:\.([1-9]))?$")   # 子列 0–2 个字母（两个＝夹注里再夹的双行小注，char v0.7）；末尾 .n＝叠格（char v0.8，第 5 组）
 
 
 class FormatError(ValueError):
@@ -479,11 +479,16 @@ def render_lines(char, fig=None):
 _OPEN_JZ, _CLOSE_JZ = "<", ">"
 
 
-def _render_tokens(char, break_after, alts=None):
+def _render_tokens(char, break_after, alts=None, info=None):
     """char → [(原文片段, 字)]，字为空串的是版面记号。口径同 cv reflow 后的段落拼接：
     夹注去掉 |；页码标记放在每页第一列前（没有字的页不出）；上一段夹注紧接下一段夹注、
-    中间没有分段的，合成一条（cv reflow 的跨列夹注合并）。`break_after` 是分段处的字下标集合。"""
+    中间没有分段的，合成一条（cv reflow 的跨列夹注合并）。`break_after` 是分段处的字下标集合。
+    `info` 给了就记下版面结构供标注判断「能不能嵌套」：`info["groups"]`＝[{s, t, parts: [(起, 止)…]}]，每条夹注／单行小注一组
+    （parts＝能整段放进去的行：夹注右列、左列各一，单行小注一；再夹双行小注的夹注 parts 为空＝不可拆），
+    `info["blocks"]`＝每个插图块前面已有的字数。"""
     toks = []
+    groups = info.setdefault("groups", []) if info is not None else None
+    blocks = info.setdefault("blocks", []) if info is not None else None
     idx = 0
     for page in char.get("pages") or []:
         first = True
@@ -494,6 +499,8 @@ def _render_tokens(char, break_after, alts=None):
                         toks.append((f"<!-- p{page['page']} -->", ""))
                         first = False
                     toks.append((_tu(column["fig"], alts, block=True), ""))
+                    if blocks is not None:
+                        blocks.append(idx)
                 continue
             if _is_blank_column(column):
                 continue
@@ -504,14 +511,23 @@ def _render_tokens(char, break_after, alts=None):
                 if kind == "jz" and _has_nested(cells):
                     # 夹注里再夹双行小注（char v0.7）：外层段照旧可与上一条夹注合并，段内逐层写 < >
                     nt = _nested_tokens(cells, 0, alts)        # [<, …, >]
-                    if toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after:
+                    merged = bool(toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after)
+                    if merged:
                         toks.pop()
                         nt = nt[1:]
+                    n0 = idx
                     toks += nt
                     idx += sum(1 for _, ch in nt if ch)
+                    if groups is not None:
+                        if merged and groups:
+                            groups[-1].update(t=idx - 1, parts=[])
+                        else:
+                            groups.append({"s": n0, "t": idx - 1, "parts": []})
                     continue
+                merged = False
                 if kind == "jz":
-                    if toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after:
+                    merged = bool(toks and toks[-1] == (_CLOSE_JZ, "") and (idx - 1) not in break_after)
+                    if merged:
                         toks.pop()                       # 与上一条夹注合并
                     else:
                         toks.append((_OPEN_JZ, ""))
@@ -522,9 +538,20 @@ def _render_tokens(char, break_after, alts=None):
                     ordered = cells
                 else:
                     ordered = cells
+                n0 = idx
                 for c in ordered:
                     toks.append((_glyph(c, kind == "solo", alts), c["c"]))
                     idx += 1
+                if groups is not None and kind in ("jz", "solo"):
+                    na = sum(1 for c in ordered if cell_lane(c) == "jz_r") if kind == "jz" else len(ordered)
+                    parts = [(n0, n0 + na - 1)] if na else []
+                    if kind == "jz" and len(ordered) > na:
+                        parts.append((n0 + na, idx - 1))
+                    if merged and groups:
+                        groups[-1]["t"] = idx - 1
+                        groups[-1]["parts"] = groups[-1]["parts"] + parts
+                    else:
+                        groups.append({"s": n0, "t": idx - 1, "parts": parts})
                 if kind == "jz":
                     toks.append((_CLOSE_JZ, ""))
                 elif kind == "solo":
@@ -551,8 +578,90 @@ def resolve_offsets(char, items, key):
     return out
 
 
-def render_rich(char, punct=None, entity=None, fig=None):
-    """char ＋ punct ＋ entity → rich.md 全文（末尾带换行）。`fig` 同 `render_lines`；插图块单独成段。"""
+_ATTR_BAD = re.compile(r"[\s{}\[\]]")
+
+
+def _ann_attrs(e):
+    """标注条目 → `{type=… kind=… [role=…]}`；属性值带空白、花括号、方括号返回 None（写不进指令）。"""
+    parts = []
+    for k in ("type", "kind", "role"):
+        v = e.get(k)
+        if v is None and k == "role":
+            continue
+        if not isinstance(v, str) or not v or _ATTR_BAD.search(v):
+            return None
+        parts.append(f"{k}={v}")
+    return "{" + " ".join(parts) + "}"
+
+
+def _ann_spans(char, annotation, ents_span, break_after, info, stats):
+    """标注层 → [{s, t, e, attrs}]：能照 spec/03 §四·8、syntax §18 写成 `:ann[…]{…}` 的（起止字下标含两端）。
+    校验字对不上、起止倒了抛 FormatError（同专名：该册不出 rich）；与专名、夹注（含夹注的左右列）、插图块、分段或别的标注
+    交叉、没法嵌套的不输出，记进 `stats["ann_dropped"]`＝[(标注 id, 原因)]；写出的数记 `stats["ann_written"]`。
+    嵌套顺序：起点靠前的在外；起点相同终点靠后的在外；起止相同时 type、kind 字典序靠前的在外（专名在标注里面）。"""
+    items = list((annotation or {}).get("annotations") or [])
+    if not items:
+        return []
+    slots = char_slots(char)
+    starts = resolve_offsets(char, items, lambda e: (e.get("anchor") or {}).get("start"))
+    ends = resolve_offsets(char, items, lambda e: (e.get("anchor") or {}).get("end"))
+    dropped = stats.setdefault("ann_dropped", []) if stats is not None else []
+    cand = []
+    for e, s0, t0 in zip(items, starts, ends):
+        eid = e.get("id")
+        if t0 < s0:
+            raise FormatError(f"标注 {eid} 的终点 {e['anchor']['end']} 在起点 {e['anchor']['start']} 之前")
+        got = "".join(c for _a, c in slots[s0:t0 + 1])
+        if "text" in e and got != e["text"]:
+            raise FormatError(f"标注 {eid} 校验字应为 {e['text']!r}，char 为 {got!r}")
+        attrs = _ann_attrs(e)
+        if attrs is None:
+            dropped.append((eid, "type／kind／role 带空白或括号，写不进指令"))
+            continue
+        why = None
+        if any(s0 <= b < t0 for b in break_after):
+            why = "跨分段"
+        elif any(s0 < b <= t0 for b in info.get("blocks", ())):
+            why = "中间夹着插图块"
+        else:
+            for g in info.get("groups", ()):
+                gs, gt = g["s"], g["t"]
+                if t0 < gs or s0 > gt:
+                    continue                                   # 不相交
+                if s0 < gs and t0 > gt:
+                    continue                                   # 整条夹注在标注里面
+                if gs <= s0 and t0 <= gt and any(ps <= s0 and t0 <= pt for ps, pt in g["parts"]):
+                    continue                                   # 在夹注的某一行里面
+                why = "与夹注（或夹注的左右列）交叉"
+                break
+        if why is None:
+            for es, et in ents_span:
+                if et < s0 or t0 < es or (s0 <= es and et <= t0) or (es <= s0 and t0 <= et):
+                    continue
+                why = "与专名交叉"
+                break
+        if why:
+            dropped.append((eid, why))
+            continue
+        cand.append({"s": s0, "t": t0, "e": e, "attrs": attrs})
+    cand.sort(key=lambda a: (a["s"], -a["t"], str(a["e"].get("type")), str(a["e"].get("kind")), str(a["e"].get("id"))))
+    kept = []
+    for a in cand:
+        bad = next((k for k in kept if not (k["t"] < a["s"] or a["t"] < k["s"] or (a["s"] >= k["s"] and a["t"] <= k["t"])
+                                            or (k["s"] >= a["s"] and k["t"] <= a["t"]))), None)
+        if bad is not None:
+            dropped.append((a["e"].get("id"), f"与标注 {bad['e'].get('id')} 交叉"))
+            continue
+        kept.append(a)
+    if stats is not None:
+        stats["ann_written"] = len(kept)
+    return kept
+
+
+def render_rich(char, punct=None, entity=None, fig=None, annotation=None, stats=None):
+    """char ＋ punct ＋ entity（＋ annotation）→ rich.md 全文（末尾带换行）。`fig` 同 `render_lines`；插图块单独成段。
+    `annotation` 是同章标注层（NNN.annotation.json），每条写成 `:ann[被标的字]{type=… kind=… [role=…]}`（spec/03 §四·8）；
+    `stats` 给个 dict，收标注的写出数与被丢的（原因）。没有标注层时输出与以前逐字节相同。"""
     slots = char_slots(char)
     puncts = list((punct or {}).get("punctuations") or [])
     p_off = resolve_offsets(char, puncts, lambda p: p.get("anchor"))
@@ -569,7 +678,8 @@ def render_rich(char, punct=None, entity=None, fig=None):
             raise FormatError(f"实体 {e.get('id')} 校验字应为 {e['text']!r}，char 为 {got!r}")
 
     break_after = {p_off[k] for k in order if puncts[k]["kind"] == "break"}
-    tokens = _render_tokens(char, break_after, fig_alts(fig))
+    info = {}
+    tokens = _render_tokens(char, break_after, fig_alts(fig), info)
 
     punct_map = {}
     for k in order:
@@ -603,6 +713,28 @@ def render_rich(char, punct=None, entity=None, fig=None):
         if (n is not None and e["type"] != "work" and n["type"] != "work"
                 and not _punct_between(t)):
             adjacent.update((id(e), id(n)))
+
+    def ent_open(e):
+        if e["type"] == "work":
+            return "《" + ("[" if linked(e) else "")
+        if id(e) in adjacent:
+            return "[:zm[" if linked(e) else ":zm["
+        return "[/" if linked(e) else "/"
+
+    def ent_close(e):
+        if e["type"] == "work":
+            return (f"]({entity_href(e)})" if linked(e) else "") + "》"
+        if id(e) in adjacent:
+            return f"]](" + entity_href(e) + ")" if linked(e) else "]"
+        return f"/]({entity_href(e)})" if linked(e) else "/"
+
+    ent_end_of = {id(e): t for e, t in zip(ents, e_e)}
+    ent_start_of = {id(e): s0 for e, s0 in zip(ents, e_s)}
+    anns = _ann_spans(char, annotation, list(zip(e_s, e_e)), break_after, info, stats)
+    ann_starts = {}
+    for a in anns:
+        ann_starts.setdefault(a["s"], []).append(a)
+    stack = []            # 眼下开着的 [结束字下标, 收尾串, 起点字下标]，内层在后
 
     out, pending_marks, pending_breaks = [], [], []
 
@@ -638,23 +770,31 @@ def render_rich(char, punct=None, entity=None, fig=None):
         for p in here:
             if p["pos"] == "before" and p.get("kind") != "heading":
                 out.append(p["mark"])
+        opens = []        # (-结束, 外层优先级, 开头串, 结束, 收尾串)：终点靠后的在外；同终点标注在专名外面，标注间 type、kind 字典序靠前的在外
+        for a in ann_starts.get(pi, ()):
+            opens.append((-a["t"], (0, str(a["e"].get("type")), str(a["e"].get("kind")), str(a["e"].get("id"))), ":ann[", a["t"], "]" + a["attrs"]))
         if pi in ent_starts:
             e = ent_starts[pi]
-            if e["type"] == "work":
-                out.append("《" + ("[" if linked(e) else ""))
-            elif id(e) in adjacent:
-                out.append("[:zm[" if linked(e) else ":zm[")
-            else:
-                out.append("[/" if linked(e) else "/")
+            opens.append((-ent_end_of[id(e)], (1,), ent_open(e), None, None))
+        opens.sort(key=lambda o: (o[0], o[1]))
+        for _n, _r, head, end, tail in opens:
+            out.append(head)
+            if end is not None:
+                stack.append([end, tail, pi])
         out.append(orig)
-        if pi in ent_ends:
-            e = ent_ends[pi]
-            if e["type"] == "work":
-                out.append((f"]({entity_href(e)})" if linked(e) else "") + "》")
-            elif id(e) in adjacent:
-                out.append(f"]](" + entity_href(e) + ")" if linked(e) else "]")
-            else:
-                out.append(f"/]({entity_href(e)})" if linked(e) else "/")
+        closing = [w for w in reversed(stack) if w[0] == pi]   # 内层先收
+        e_close = ent_ends.get(pi)
+        # 起点比专名晚的标注在专名里面，先收；起点相同或更早的在专名外面，专名先收
+        for w in closing:
+            if e_close is None or w[2] > ent_start_of[id(e_close)]:
+                out.append(w[1])
+                stack.remove(w)
+        if e_close is not None:
+            out.append(ent_close(e_close))
+        for w in closing:
+            if w in stack:
+                out.append(w[1])
+                stack.remove(w)
         for p in punct_map.get(pi, ()):
             if p["pos"] == "after":
                 (pending_breaks if p["kind"] == "break" else out).append(p["mark"])

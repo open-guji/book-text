@@ -10,6 +10,7 @@
 | `check_license.py` | 授权串校验，CI V3 |
 | `original_version.py` | `original` 三线版本号规则（F-OV-01～04） |
 | `zi_convert.py` | 组字候选转正字 |
+| `annotation_check.py` | **叠格与标注层的校验函数**（纯函数，由 `validate_text_format.py` 调）：F-OV-20 叠格后缀 `.n`（从 .1 起连续、至少两项、相邻、不与无后缀并存；cord 里各有一框、自上而下互不重叠；schema 写 char v0.8／cord v0.4）；F-OV-21 标注层 `NNN.annotation.json`（登记表、u 在 char 里且 anchor 同格、text 等于 char 拼接、同 type＋kind 不重叠、stroke_count 解成 1–60）；F-OV-21s 圈框了多个格号只警告。规范见 guji-format 02 §二、11。测试 `tests/test_annotation_check.py` |
 | `cell_uid.py` | **字格永久编号 u 公用库**（所有按格干活的脚本都用它，别自己写）：查 u、按 u 重挂（`relink`）、改字发号与作废、F-OV-18 检查；`hydrate`（内存里现算字下标）＋`seal`（写盘前按 u 收口、删下标、定不了格拒写）。改字用 `book-text/char_edits.py uid`，key 与 u 不一致用 `book-text/remap_anchors.py --by-u`；新书的 u 由 guji-manager 导出时按身份账写入，不在本仓补（存量迁移 2026-11-24 已全库完成，`u_migrate.py` 已删）。用法见 guji-format 00 §4.7 |
 | `book-text/` | 原 overview 根 `scripts/book-text/`：`bump_original.py`（升版本，打印版本记录行写进提交信息）、`build_texts_index.py`（重建 `index/texts`）、`add_text.py`（入库）、`entity_*.py`、`punct_compare.py`、`auto_remap.py`（新文本进来后一键对齐标点、实体：分档、修标题符位置、升版、出复核单；**已上 u 的册（2026-11-24 起全库）改字后按 u 重挂：`char_edits.py uid` 或 `remap_anchors.py --by-u`**；没上 u 的旧册格号变了才带 `--cell-map`，不带表会按文字猜对齐、切坏专名）、`punct_redo.py`（文本改字后只重标受影响的句子：plan 出工作稿，apply 写回 punct／entity）等。生成 luatex-cn .tex 的排版脚本 2026-12-06 起迁到 open-guji/book-text-util `python/`（`python -m book_text_util luatex …`），设计见 `docs/design/2026-12-book-text生成luatex-cn.md` |
 | `entity/` | 原 `古籍文本/scripts/t_entity_*.py`（含测试）：专名候选、复合、拆分、命中统计 |

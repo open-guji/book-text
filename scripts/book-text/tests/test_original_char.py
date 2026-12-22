@@ -105,8 +105,27 @@ class TestParseRender(unittest.TestCase):
         self.assertEqual(cells[5], _cell("1:1:6", "□", lane="solo", lacuna=True))   # 小注里的 □ 是阙文
         self.assertEqual(C.render_lines(char), text)
 
+    def test_left_only_jz(self):
+        # 只有左行（b）的夹注写 `<|字>`（12-22，CV2 左行单行小注）：读回子列 b，逐字节往返
+        text = "<!-- p1 -->\n甲<|乙丙>丁\n"
+        char = C.make_char(C.parse_lines_md(text), "bk", 1, "0.1.0")
+        cells = char["pages"][0]["columns"][0]["cells"]
+        self.assertEqual(cells[1:3], [_cell("1:1:2b", "乙"), _cell("1:1:3b", "丙")])
+        self.assertEqual(cells[3], _cell("1:1:4", "丁"))
+        self.assertEqual(C.render_lines(char), text)
+
+    def test_left_only_jz_legacy_form(self):
+        # 旧稿 `<字>` 配 cord 的 b 键仍读成左行；重新生成时写成新写法 `<|字>`
+        cord = {"pages": [{"page": 1, "cells": [{"a": "1:1:1"}, {"a": "1:1:2b"}, {"a": "1:1:3b"}]}]}
+        char = C.make_char(C.parse_lines_md("<!-- p1 -->\n甲<乙丙>\n", cord), "bk", 1, "0.1.0")
+        self.assertEqual([c["a"] for c in char["pages"][0]["columns"][0]["cells"]], ["1:1:1", "1:1:2b", "1:1:3b"])
+        self.assertEqual(C.render_lines(char), "<!-- p1 -->\n甲<|乙丙>\n")
+        again = C.make_char(C.parse_lines_md(C.render_lines(char), cord), "bk", 1, "0.1.0")
+        self.assertEqual(again, char)
+
     def test_unsupported(self):
-        for bad in ("<!-- p1 -->\n甲[[乙]]\n", "<!-- p1 -->\n甲<|乙>\n", "<!-- p1 -->\n甲:zi[⿰木木]\n",
+        for bad in ("<!-- p1 -->\n甲[[乙]]\n", "<!-- p1 -->\n甲<乙|>\n", "<!-- p1 -->\n甲<|>\n",
+                    "<!-- p1 -->\n甲:zi[⿰木木]\n",
                     "<!-- p1 -->\n甲:jz[乙]{type=x}\n", "甲\n", "<!-- p1 -->\n甲 乙\n", "<!-- p1 -->\n甲{殘}\n"):
             with self.assertRaises(C.FormatError, msg=bad):
                 C.parse_lines_md(bad)

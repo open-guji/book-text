@@ -2,7 +2,7 @@
 """格变动必须有出处（GUJI-733；设计 docs/design/2026-10-修订流程自动化设计.md §三）。
 
 对比基准版本，`<章>.char.json` 里有格变了（改字、加格、删格），基准之后的提交信息里，
-必须有一行「版本记录: <书 id>/<章> | …」带至少一个出处标记：意见 id（`op_…`）、人裁事件（`evt_…`）、精校 r 号（`…-r<n>`）或 Jira 卡号（`GUJI-<n>`）。
+必须有一行「版本记录: <书 id>/<章> | …」带至少一个出处标记：意见 id（`op_…`）、人裁事件（`evt_…`）、网站票人裁行（`cr:i:…`）、精校 r 号（`…-r<n>`）或 Jira 卡号（`GUJI-<n>`）。
 没有就报告：这样每次改字都能从 git log 倒查到当时的理由。（2026-11-10 起不再有 CHANGES.md，版本记录行由 bump_original 打印、写进提交信息。）
 只查已提交的改动；工作区里还没提交的不查。
 
@@ -21,8 +21,8 @@ import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-PROVENANCE = re.compile(r"\bop_[a-z0-9-]+_[0-9a-f]{10}\b|\bevt_[\w-]+\b|(?:vol\d+|\d{3})-r\d+|GUJI-\d+")
-CHAR_RE = re.compile(r"^((?:Book|Work)/[^/]+/[^/]+/[^/]+/[^/]+)/([^/]+)/(\d{3})\.char\.json$")
+PROVENANCE = re.compile(r"\bop_[a-z0-9-]+_[0-9a-f]{10}\b|\bevt_[\w-]+\b|\bcr:i:[\w:~-]+|(?:vol\d+|\d{3})-r\d+|GUJI-\d+")
+CHAR_RE = re.compile(r"^((?:Book|Work)/[^/]+/[^/]+/[^/]+/[^/]+)/([^/]+)/(\d+)\.char\.json$")
 
 
 def cells(char: dict | None) -> dict[str, dict]:
@@ -43,8 +43,9 @@ def changed_cells(old: dict | None, new: dict | None) -> list[str]:
 
 def has_provenance(lines: list[str], entry_id: str, vol: str) -> bool:
     """提交信息里有一行「版本记录: …<书 id>/<章>…」且带出处标记。"""
-    key = f"{entry_id}/{vol}"
-    return any(ln.startswith("版本记录:") and key in ln and PROVENANCE.search(ln) for ln in lines)
+    # 章号不定长（001／01／2）：key 后不能紧跟数字，免得「/1」撞上「/10」
+    key = re.compile(re.escape(f"{entry_id}/{vol}") + r"(?!\d)")
+    return any(ln.startswith("版本记录:") and key.search(ln) and PROVENANCE.search(ln) for ln in lines)
 
 
 def _git(*a: str) -> str:

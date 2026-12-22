@@ -169,9 +169,18 @@ def main() -> int:
         gh("-X", "PATCH", f"repos/{REPO}/pulls/{n}", "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")
         print(f"已更新 PR #{n}")
     else:
-        n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", "head=dev",
-               "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")["number"]
-        print(f"已开 PR #{n}")
+        try:
+            n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", "head=dev",
+                   "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")["number"]
+            print(f"已开 PR #{n}")
+        except RuntimeError as e:
+            # 12-22：开 PR 时 502，PR 其实已建成，重试得 422（已存在同 head/base 的 PR）就退出了；先查有没有开着的，有就复用
+            prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:dev")
+            if not prs:
+                raise
+            n = prs[0]["number"]
+            print(f"ⓘ 开 PR 报错但已有开着的 PR #{n}，复用：{str(e)[-120:]}")
+            gh("-X", "PATCH", f"repos/{REPO}/pulls/{n}", "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")
 
     if not ok:
         print(f"✗ 全仓检查没过：PR #{n} 留着不合，修好后重跑本脚本")

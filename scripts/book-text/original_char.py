@@ -7,7 +7,7 @@
   夹注／小注分道、抬头挪抬、阙文。不给 cord 时退回旧的 lines 口径（`original_version.lines_slots`，
   只作兼容、核旧数据用）。
 - `render_lines`：char → 分行稿，记法与 cv `guji_char_cord.char_to_lines_md`（Step9 9.1）逐字相同：
-  空列不出行；单边夹注写 `<x>`；残字 `□{guess=X}`；组字 `:zi[…]`；单行小注里的阙文写「□」。
+  空列不出行；只有右行的夹注写 `<x>`、只有左行的写 `<|x>`（12-22 起；旧稿 `<x>` 仍读）；残字 `□{guess=X}`；组字 `:zi[…]`；单行小注里的阙文写「□」。
   给了同章 fig.json（`fig=`），图片格写 `:tu[说明]{id=…}`、图列单独一行 `::tu[说明]{id=…}`（GUJI-737，
   spec 03 §三·5）；不给就照旧：图片格写 □、图列不出（同 cv `char_to_lines_md` 不给 `fig`）。
   `parse_lines_md` 把 `:tu` 读回图片格、`::tu` 读回图列（列号、列数取 cord 的 `marks.figure`）。
@@ -94,9 +94,12 @@ def _line_cells(body, where):
     for u in _UNIT.finditer(body):
         if u.group("jz") is not None:
             first, sep, second = u.group("jz").partition("|")
-            if sep and (not first or not second):
-                raise FormatError(f"{where}: 夹注有一半是空的却写了 |")
-            if sep:
+            if sep and not second:
+                raise FormatError(f"{where}: 夹注左行（| 后）是空的；只有右行的写 <字>，不写 |")
+            if sep and not first:
+                # 只有左行（b）的一段写 `<|字>`（2026-12-22，CV2 左行单行小注去假 a 格；spec 03 §三·4）
+                out += [(c, "b") for c in _inner(second, where)]
+            elif sep:
                 out += [(c, "a") for c in _inner(first, where)] + [(c, "b") for c in _inner(second, where)]
             else:
                 # 单边夹注 `<x>`：分不出左右（记 j），lines 口径记 a，cv 口径看 cord 的 key 后缀
@@ -448,7 +451,8 @@ def _column_body(column, alts=None):
         else:
             a = "".join(_glyph(c, alts=alts) for c in cells if cell_lane(c) == "jz_r")
             b = "".join(_glyph(c, alts=alts) for c in cells if cell_lane(c) == "jz_l")
-            out.append(f"<{a}|{b}>" if a and b else f"<{a}{b}>")
+            # 两行都有 `<右|左>`；只有右行 `<右>`；只有左行 `<|左>`（2026-12-22 起，旧稿 `<左>` 仍可读，左右按 cord 键后缀定）
+            out.append(f"<{a}|{b}>" if a and b else f"<{a}>" if a else f"<|{b}>")
     return "".join(out)
 
 

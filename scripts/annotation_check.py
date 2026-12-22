@@ -214,10 +214,29 @@ def annotation_problems(char, ann):
             out.append((f"{tag} 的 u_end={ue} 在 u_start={us} 之前（读序倒了）", f"{n}:order"))
             continue
         joined = "".join(c.get("c") if isinstance(c.get("c"), str) else "" for c in _range_cells(cells, i, j))
-        if text is not None and joined != text:
-            out.append((f"{tag} 的 text={text!r} 与 char 里 {idx[us][1]}～{idx[ue][1]} 的字 {joined!r} 不符（锚点漂移）", f"{n}:text:drift"))
+        segs = [(i, j)]
+        parts_ok = True
+        for m, q in enumerate(e.get("parts") or []):          # 跨列框其余各片（11 §3.2 parts，2026-12-21）：每片各自连续、读序递增、不重叠
+            qa, qb = (q or {}).get("u_start"), (q or {}).get("u_end")
+            qanc = (q or {}).get("anchor")
+            if qa not in idx or qb not in idx or not isinstance(qanc, dict):
+                out.append((f"{tag} 的 parts[{m}] u_start／u_end 在 char 里没有或缺 anchor", f"{n}:parts:{m}"))
+                parts_ok = False
+                break
+            if idx[qa][1] != qanc.get("start") or idx[qb][1] != qanc.get("end"):
+                out.append((f"{tag} 的 parts[{m}] anchor 与 u 不是同一格（以 u 为准）", f"{n}:parts:{m}:anchor"))
+            qi, qj = idx[qa][0], idx[qb][0]
+            if qj < qi or qi <= segs[-1][1]:
+                out.append((f"{tag} 的 parts[{m}] 读序倒了或与前一片重叠", f"{n}:parts:{m}:order"))
+                parts_ok = False
+                break
+            segs.append((qi, qj))
+            joined += "".join(c.get("c") if isinstance(c.get("c"), str) else "" for c in _range_cells(cells, qi, qj))
+        if text is not None and parts_ok and joined != text:
+            out.append((f"{tag} 的 text={text!r} 与 char 里 {idx[us][1]}～{idx[ue][1]}{'（含 parts 各片）' if len(segs) > 1 else ''} 的字 {joined!r} 不符（锚点漂移）", f"{n}:text:drift"))
         if ty in TYPES and kd in TYPES.get(ty, {}):
-            spans.setdefault((ty, kd), []).append((i, j, eid if isinstance(eid, str) else f"#{n}"))
+            for si, sj in segs:
+                spans.setdefault((ty, kd), []).append((si, sj, eid if isinstance(eid, str) else f"#{n}"))
             if role == "stroke_count":
                 v = stroke_value(text)
                 if v is None or not 1 <= v <= STROKE_MAX:

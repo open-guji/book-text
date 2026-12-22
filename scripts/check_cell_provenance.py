@@ -22,7 +22,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 PROVENANCE = re.compile(r"\bop_[a-z0-9-]+_[0-9a-f]{10}\b|\bevt_[\w-]+\b|(?:vol\d+|\d{3})-r\d+|GUJI-\d+")
-CHAR_RE = re.compile(r"^((?:Book|Work)/[^/]+/[^/]+/[^/]+/[^/]+)/([^/]+)/(\d{3})\.char\.json$")
+CHAR_RE = re.compile(r"^((?:Book|Work)/[^/]+/[^/]+/[^/]+/[^/]+)/([^/]+)/(\d+)\.char\.json$")
 
 
 def cells(char: dict | None) -> dict[str, dict]:
@@ -43,8 +43,9 @@ def changed_cells(old: dict | None, new: dict | None) -> list[str]:
 
 def has_provenance(lines: list[str], entry_id: str, vol: str) -> bool:
     """提交信息里有一行「版本记录: …<书 id>/<章>…」且带出处标记。"""
-    key = f"{entry_id}/{vol}"
-    return any(ln.startswith("版本记录:") and key in ln and PROVENANCE.search(ln) for ln in lines)
+    # 章号不定长（001／01／2）：key 后不能紧跟数字，免得「/1」撞上「/10」
+    key = re.compile(re.escape(f"{entry_id}/{vol}") + r"(?!\d)")
+    return any(ln.startswith("版本记录:") and key.search(ln) and PROVENANCE.search(ln) for ln in lines)
 
 
 def _git(*a: str) -> str:

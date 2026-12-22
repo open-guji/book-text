@@ -40,3 +40,18 @@ def test_has_provenance_requires_entry_vol_and_token():
     assert not ccp.has_provenance(["版本记录: 96mid1ogzk/002 | 文本 | 1→2 | 改了 3 格 | #1"], "96mid1ogzk", "002")
     for tok in ("evt_b1_000001", "vol05-r8", "004-r6", "GUJI-697"):
         assert ccp.has_provenance([f"版本记录: 96mid1ogzk/005 | 文本 | 1→2 | 说明 {tok} | #1"], "96mid1ogzk", "005")
+
+
+def test_char_re_accepts_1_2_3_digit_volumes():
+    for vol in ("1", "01", "001", "12"):
+        f = f"Book/ab/cd/ef/xyz/default/{vol}.char.json"
+        m = ccp.CHAR_RE.match(f)
+        assert m and m.group(3) == vol
+    assert not ccp.CHAR_RE.match("Book/ab/cd/ef/xyz/default/index.json")
+
+
+def test_has_provenance_short_volume_no_prefix_clash():
+    ln = ["版本记录: 脉经/10 | 文本 | 1.0.2→1.0.3 | 意见 vol10-r5"]
+    assert ccp.has_provenance(ln, "脉经", "10")
+    assert not ccp.has_provenance(ln, "脉经", "1")      # /1 不能撞 /10
+    assert ccp.has_provenance(["版本记录: 史記/01 | 文本 | a | evt_abc-1"], "史記", "01")

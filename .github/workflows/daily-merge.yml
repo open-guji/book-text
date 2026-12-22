@@ -30,6 +30,7 @@ permissions:
   contents: write         # 推 dev、合并 PR
   pull-requests: write    # 开／更新／合并 PR
   issues: write           # 失败时开 issue 提醒
+  actions: write          # 合并后派 notify-data-fast（Actions 令牌推 main 不会触发别的 workflow，12-22 Book 发现）
 
 jobs:
   check:
@@ -72,6 +73,10 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      - name: 记合并前的 main
+        id: before
+        run: echo "sha=$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" >> "$GITHUB_OUTPUT"
+
       - name: daily_merge.py
         id: merge
         run: |
@@ -112,6 +117,15 @@ jobs:
           else
             gh issue create -R "$GITHUB_REPOSITORY" --title '每日合并失败' -F issue.md
           fi
+
+      - name: 合并后通知网站增量发布（notify-data-fast）
+        if: ${{ success() && inputs.mode != 'dry-run' && inputs.mode != 'no-merge' }}
+        run: |
+          # Actions 令牌（或 PAT 经 API 合并）推 main 不触发 notify-data-fast 的 push 事件；main 前进了才手动派一次，没新提交不派。
+          after=$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)
+          if [ "$after" = "${{ steps.before.outputs.sha }}" ]; then echo "main 没前进，不通知"; exit 0; fi
+          gh api -X POST repos/$GITHUB_REPOSITORY/actions/workflows/notify-data-fast.yml/dispatches -f ref=main
+          echo "main ${{ steps.before.outputs.sha }} → $after，已派 notify-data-fast"
 
       - name: 成功后关掉旧的失败 issue
         if: ${{ success() && inputs.mode != 'dry-run' && inputs.mode != 'no-merge' }}

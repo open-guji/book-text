@@ -185,3 +185,23 @@ def test_ann_stroke_and_zeng_text():
     big = char([cell("27:7:5.1", "九", 5), cell("27:7:5.2", "十", 6), cell("27:7:5.3", "九", 7)])
     e = circle(text="九十九", anchor={"start": "27:7:5.1", "end": "27:7:5.3"}, u_end=7)
     assert any(s.endswith(":stroke") for s in subs(AC.annotation_problems(big, ann(e))))   # 九十九解不成笔画数
+
+
+# ── parts：跨列框（11 §3.2，2026-12-21 方案 A）──────────────────────────
+
+def test_parts_ok_and_text_is_concat():
+    cells = [cell("27:7:1a", "左", 1), cell("27:7:2a", "傳", 2), cell("27:8:1a", "成", 3), cell("27:8:2a", "字", 4)]
+    e = {"id": "n00001", "type": "frame", "kind": "shuming", "text": "左傳成",
+         "anchor": {"start": "27:7:1a", "end": "27:7:2a"}, "u_start": 1, "u_end": 2,
+         "parts": [{"anchor": {"start": "27:8:1a", "end": "27:8:1a"}, "u_start": 3, "u_end": 3}]}
+    assert AC.annotation_problems(char(cells), ann(e)) == []
+    bad = dict(e, text="左傳")
+    assert any("text" in s for s in subs(AC.annotation_problems(char(cells), ann(bad))))
+
+
+def test_parts_overlap_or_backwards_is_error():
+    cells = [cell("27:7:1a", "左", 1), cell("27:7:2a", "傳", 2), cell("27:8:1a", "成", 3)]
+    e = {"id": "n00001", "type": "frame", "kind": "shuming", "text": "左傳傳",
+         "anchor": {"start": "27:7:1a", "end": "27:7:2a"}, "u_start": 1, "u_end": 2,
+         "parts": [{"anchor": {"start": "27:7:2a", "end": "27:7:2a"}, "u_start": 2, "u_end": 2}]}
+    assert any("order" in s for s in subs(AC.annotation_problems(char(cells), ann(e))))

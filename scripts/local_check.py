@@ -14,6 +14,7 @@
   索引  重建 index/texts 后工作区不应多出未提交的改动（有就先 git add／提交）
   锚点  check_anchor_drift.py：char 改动后，rule:* 断点／标题仍留在旧格号上则失败
   u     check_u_continuity.py：char 改动后，旧版的字格永久编号 u 要么还在、要么进了 u_retired
+  暂缓表 publish-hold.json 格式（check_publish_hold.py；没有文件或空表算通过；写坏会让整趟发布停下）
   出处  格变动出处（check_cell_provenance.py，只告警）：char 里有格变了，提交信息的「版本记录」行要有意见 id／事件 id／r 号／GUJI 卡号
 没做：manifest／index 的 schema 校验（需要 guji-format 副本）、pin-drift、单元测试；这几项仍可手动跑，或随夜间全量 CI 兜底。
 退出码 0 = 全过，1 = 有不通过项。
@@ -88,6 +89,9 @@ def main():
             print("   ", p)
     except Exception as e:  # noqa: BLE001
         report("V1 整理本校验", False, f"输出读不出来：{e}")
+
+    r = sh(PY, "scripts/check_publish_hold.py", ROOT)
+    report("暂缓表 publish-hold.json 格式", r.returncode == 0, "" if r.returncode == 0 else r.stdout[-800:])
 
     r = sh(PY, "scripts/check_license.py", ".")
     report("V3 授权串", r.returncode == 0, "" if r.returncode == 0 else r.stdout[-500:])

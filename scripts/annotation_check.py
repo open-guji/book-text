@@ -271,3 +271,43 @@ def annotation_warnings(char, ann):
         if len(bases) > 1:
             out.append((f"标注 {e.get('id', '#%d' % n)} 是 circle，却框了 {len(bases)} 个格号（{idx[us][1]}～{idx[ue][1]}），多半是误检", f"{n}:circle_wide"))
     return out
+
+
+_BOOK_MARKS = "《》〈〉"
+
+
+def frame_punct_warnings(char, ann, punct):
+    """只警告不拦：断开的书名框（带 parts）里不该残留书名号。
+
+    框被版面隔成几片时，标点常按 char 读序切碎，框里留下孤立的 》《。规则：框内（各片的格）除首片首格之前的
+    《／〈、末片末格之后的》／〉外，不应再有书名号；确是「两书名同框」（禮／禮運、荀子／仲尼篇）的，人看过后可保留。
+    返回 [(说明, 子类)]。
+    """
+    out = []
+    if not (isinstance(ann, dict) and isinstance(ann.get("annotations"), list) and isinstance(punct, dict)):
+        return out
+    cells = CU.cells(char)
+    idx = CU.u_index(char)
+    marks = {}
+    for m in punct.get("punctuations") or []:
+        if isinstance(m, dict) and m.get("kind", "point") == "point" and m.get("mark") in _BOOK_MARKS:
+            marks.setdefault(m.get("u"), []).append(m)
+    for n, e in enumerate(ann["annotations"]):
+        if not (isinstance(e, dict) and e.get("type") == "frame" and e.get("kind") == "shuming" and e.get("parts")):
+            continue
+        pieces = [(e.get("u_start"), e.get("u_end"))] + [(p.get("u_start"), p.get("u_end")) for p in e["parts"] if isinstance(p, dict)]
+        if any(a not in idx or b not in idx or idx[b][0] < idx[a][0] for a, b in pieces):
+            continue
+        first_u, last_u = pieces[0][0], pieces[-1][1]
+        inner = []
+        for a, b in pieces:
+            for c in cells[idx[a][0]:idx[b][0] + 1]:
+                for m in marks.get(c.get("u"), []):
+                    boundary = (m["mark"] in "《〈" and m.get("pos") == "before" and c.get("u") == first_u) or \
+                               (m["mark"] in "》〉" and m.get("pos") != "before" and c.get("u") == last_u)
+                    if not boundary:
+                        inner.append(f"{c.get('a')}{'前' if m.get('pos') == 'before' else '后'}{m['mark']}")
+        if inner:
+            out.append((f"断开的书名框 {e.get('id', '#%d' % n)}（{e.get('text')}）里有书名号残留：{'、'.join(inner)}；"
+                        f"整框应只有首尾一对，确是两书名同框的请人核后保留", f"{n}:frame_inner_marks"))
+    return out

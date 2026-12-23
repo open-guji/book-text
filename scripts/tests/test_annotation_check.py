@@ -205,3 +205,16 @@ def test_parts_overlap_or_backwards_is_error():
          "anchor": {"start": "27:7:1a", "end": "27:7:2a"}, "u_start": 1, "u_end": 2,
          "parts": [{"anchor": {"start": "27:7:2a", "end": "27:7:2a"}, "u_start": 2, "u_end": 2}]}
     assert any("order" in s for s in subs(AC.annotation_problems(char(cells), ann(e))))
+
+
+def test_frame_punct_warnings_inner_marks_in_split_frame():
+    cs = [cell("27:7:4", "前", 1), cell("27:7:5", "漢", 2), cell("27:7:6", "賈", 3), cell("27:7:7", "誼", 4)]
+    frame = {"id": "n00009", "type": "frame", "kind": "shuming", "text": "前漢賈誼", "anchor": {"start": "27:7:4", "end": "27:7:5"},
+             "u_start": 1, "u_end": 2, "parts": [{"anchor": {"start": "27:7:6", "end": "27:7:7"}, "u_start": 3, "u_end": 4}]}
+    pm = lambda mark, pos, u: {"mark": mark, "kind": "point", "pos": pos, "u": u}
+    ok = {"punctuations": [pm("《", "before", 1), pm("》", "after", 4)]}
+    bad = {"punctuations": [pm("《", "before", 1), pm("》", "after", 2), pm("》", "after", 4)]}
+    a = ann(frame)
+    assert AC.frame_punct_warnings(char(cs), a, ok) == []
+    w = AC.frame_punct_warnings(char(cs), a, bad)
+    assert len(w) == 1 and "27:7:5后》" in w[0][0]

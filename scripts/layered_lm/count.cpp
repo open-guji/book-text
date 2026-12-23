@@ -1,7 +1,7 @@
 // 分层计数：对每个待判位置，在各层里数“同样上下文下出现过哪个候选字、几次”。
 // 用法: count docs.tsv fold.tsv groups.txt out.bin evidence.tsv [questions.tsv|-] [每组每书抽样数] [每书断句抽样数] [掺错版本数，默认 1=不掺]
 // docs.tsv: 目录 书名(折简) 类目 自整理(0/1) 来源 留出测试(0/1)
-// questions.tsv: 题号 目录 章文件名 位置(只数汉字和□，从 0 起)
+// questions.tsv: 题号 目录 章文件名 位置(只数汉字和□，从 0 起) [字组序号]；给了字组就按它判，该处可以是□或组外字，现作记 -1
 // out.bin 每条: int32[7]{书,章,组,现作,位置,题号,书在 docs 的行号} + uint32[5 层][12 种上下文][4 候选] + uint32[5 种长上下文][4 候选]
 // 层: 0 通用(去掉同一作品) 1 同类(去掉同一作品) 2 同作品的其他版本 3 同书他章 4 本章(去掉前后 30 字)
 // 掺错版本: 把测试书自己的字(近层和上下文)改错，标准答案和远层不变。1: 形近字 5% 改成同组别字、其他字 2% 改成乱字；2: 15% 和 5%；
@@ -65,7 +65,7 @@ int main(int ac,char**av){
   {ifstream f(av[3]);string l;while(getline(f,l)){Txt t;parse(l,t);if(t.raw.size()<2)continue;for(size_t i=0;i<t.raw.size();i++)grp[t.raw[i]]={NG,(int)i};NG++;}}
   vector<Doc>D;map<string,int>tid;vector<string>tname;map<string,int>byDir;
   {ifstream f(av[1]);string l;while(getline(f,l)){auto c=split(l);if(!tid.count(c[1])){tid[c[1]]=tname.size();tname.push_back(c[1]);}byDir[c[0]]=D.size();D.push_back({c[0],c[1],c[2],c[3]=="1",c[5]=="1",tid[c[1]]});}}
-  map<tuple<int,string,long>,int>Q; if(ac>6&&string(av[6])!="-"){ifstream f(av[6]);string l;while(getline(f,l)){auto c=split(l);int d=byDir.at(c[1]);Q[{d,c[2],stol(c[3])}]=stoi(c[0]);D[d].test=true;}}
+  map<tuple<int,string,long>,pair<int,int>>Q; if(ac>6&&string(av[6])!="-"){ifstream f(av[6]);string l;while(getline(f,l)){auto c=split(l);int d=byDir.at(c[1]);Q[{d,c[2],stol(c[3])}]={stoi(c[0]),c.size()>4?stoi(c[4]):-1};D[d].test=true;}}
   vector<int>T,V;for(int v=0;v<NV;v++)for(size_t i=0;i<D.size();i++)if(D[i].test){T.push_back(i);V.push_back(v);}
   vector<vector<u32>>gc(NG);for(auto&[c,x]:grp){auto&g=gc[x.first];if((int)g.size()<=x.second)g.resize(x.second+1);g[x.second]=c;}
   int NT=T.size(),ND=D.size(); mt19937_64 rng(5); vector<Site>S; vector<vector<Txt>>tx(NT),cl(NT);
@@ -79,8 +79,8 @@ int main(int ac,char**av){
         if(c){x.raw[i]=c;x.f[i]=c<0x30000?fold_[c]:c;}}} }
     auto mk=[&](int c,long i,int g,int l,int q){Site s{t,c,g,l,q,i};long L=g==PG?i:i-1;keys(tx[t][c],L,i+1,g,s.k);pkeys(tx[t][c],L,i+1,g,s.p);return s;};
     for(int c=0;c<(int)tx[t].size();c++){auto&x=cl[t][c];
-      for(long i=0;i<(long)x.raw.size();i++){auto it=grp.find(x.raw[i]);if(it==grp.end())continue;auto z=Q.find({T[t],nm[c],i});
-        if(z!=Q.end())S.push_back(mk(c,i,it->second.first,it->second.second,z->second)); else if(capG)by[it->second.first].push_back(mk(c,i,it->second.first,it->second.second,-1));}
+      for(long i=0;i<(long)x.raw.size();i++){auto it=grp.find(x.raw[i]);auto z=Q.find({T[t],nm[c],i});bool in=it!=grp.end();if(!in&&(z==Q.end()||z->second.second<0))continue;
+        if(z!=Q.end()){int g=z->second.second<0?it->second.first:z->second.second;S.push_back(mk(c,i,g,in&&it->second.first==g?it->second.second:-1,z->second.first));} else if(capG)by[it->second.first].push_back(mk(c,i,it->second.first,it->second.second,-1));}
       if(pun&&capP&&x.raw.size()>1)for(int r=0;r<(int)((double)capP*x.raw.size()/tot)+1;r++){long i=rng()%(x.raw.size()-1);S.push_back(mk(c,i,PG,x.p[i],-1));}}
     for(auto&[g,v]:by){shuffle(v.begin(),v.end(),rng);if((int)v.size()>capG)v.resize(capG);S.insert(S.end(),v.begin(),v.end());} }
   fprintf(stderr,"测试书 %d 位置 %zu\n",NT,S.size());

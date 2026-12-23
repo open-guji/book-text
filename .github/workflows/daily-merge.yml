@@ -21,6 +21,10 @@ on:
         type: choice
         default: merge
         options: [merge, no-merge, dry-run]
+      head:
+        description: '只合这个 dev 提交（放行的头；空＝开跑时的 dev 头）。合并途中 dev 再有新提交不影响'
+        required: false
+        default: ''
 
 concurrency:
   group: daily-merge
@@ -80,6 +84,7 @@ jobs:
       - name: daily_merge.py
         id: merge
         run: |
+          headarg=; [ -n "${{ inputs.head }}" ] && headarg="--head ${{ inputs.head }}"
           case "${{ inputs.mode }}" in
             dry-run)  flag=--dry-run ;;
             no-merge) flag=--no-merge ;;
@@ -91,7 +96,7 @@ jobs:
           : > merge.log
           for i in 1 2 3; do
             echo "=== daily_merge 第 $i 次 ===" | tee -a merge.log
-            python3 scripts/daily_merge.py $flag 2>&1 | tee -a merge.log
+            python3 scripts/daily_merge.py $flag $headarg 2>&1 | tee -a merge.log
             rc=${PIPESTATUS[0]}
             if [ "$rc" = 0 ]; then exit 0; fi
             if ! tail -n 20 merge.log | grep -q 'fetch first\|non-fast-forward\|rejected'; then exit "$rc"; fi

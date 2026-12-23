@@ -89,6 +89,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-merge", action="store_true", help="只开／更新 PR，不合")
     ap.add_argument("--dry-run", action="store_true", help="只报 dev 比 main 多了什么，不改任何东西")
+    ap.add_argument("--head", default="", help="只合这个 dev 提交（放行的头）；缺省取 fetch 时的 origin/dev。合并途中 dev 被别人推了也不影响，合的就是这个提交")
     a = ap.parse_args()
 
     if sh("git", "status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -107,8 +108,12 @@ def main() -> int:
         if sh("git", "merge-base", "origin/main", "origin/dev").returncode:
             print("✗ 浅克隆加深后 main 与 dev 仍找不到共同祖先，请 `git fetch --unshallow` 后重跑")
             return 2
-    commits = sh("git", "log", "--oneline", "origin/main..origin/dev").stdout.strip().splitlines()
-    files = sh("git", "diff", "--name-only", "origin/main", "origin/dev").stdout.split()
+    # 合并固定取这个提交（C4：合并要二十多分钟，land-web 每分钟推 dev，推 dev 必被拒；合并改走侧分支 merge/<日期>，不依赖 dev 不动）
+    pin = sh("git", "rev-parse", a.head or "origin/dev").stdout.strip()
+    if a.head and sh("git", "merge-base", "--is-ancestor", pin, "origin/dev").returncode:
+        print(f"✗ --head {a.head} 不在 origin/dev 上"); return 2
+    commits = sh("git", "log", "--oneline", f"origin/main..{pin}").stdout.strip().splitlines()
+    files = sh("git", "diff", "--name-only", "origin/main", pin).stdout.split()
     print(f"dev 比 main 多 {len(commits)} 个提交、{len(files)} 个文件")
     for c in commits[:30]:
         print("  ", c)
@@ -118,7 +123,9 @@ def main() -> int:
         print("dev 与 main 内容一样，今天不用合")
         return 0
 
-    sh("git", "checkout", "-q", "-B", "dev", "origin/dev", check=True)
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")
+    side = f"merge/{today}"   # 侧分支：合并、重建索引、检查、开 PR 都在它上面做，不推 dev
+    sh("git", "checkout", "-q", "-B", side, pin, check=True)
     if sh("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
         r = sh("git", "merge", "--no-ff", "-q", "origin/main", "-m", "每日合并：先合入 main 的新提交")
         if r.returncode:
@@ -157,25 +164,24 @@ def main() -> int:
     chk = sh(PY, "scripts/local_check.py", "--all")
     ok = chk.returncode == 0
     print(chk.stdout.strip())
-    sh("git", "push", "-q", "origin", "dev", check=True)
+    sh("git", "push", "-q", "--force", "origin", f"{side}:refs/heads/{side}", check=True)
 
-    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()
     body = (f"每日 dev→main 合并（{today}，`scripts/daily_merge.py`）。\n\n提交：\n```\n{log[:6000]}\n```\n\n"
             f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}")
-    prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:dev")
+    prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{side}")
     if prs:
         n = prs[0]["number"]
         gh("-X", "PATCH", f"repos/{REPO}/pulls/{n}", "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")
         print(f"已更新 PR #{n}")
     else:
         try:
-            n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", "head=dev",
+            n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", f"head={side}",
                    "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")["number"]
             print(f"已开 PR #{n}")
         except RuntimeError as e:
             # 12-22：开 PR 时 502，PR 其实已建成，重试得 422（已存在同 head/base 的 PR）就退出了；先查有没有开着的，有就复用
-            prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:dev")
+            prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{side}")
             if not prs:
                 raise
             n = prs[0]["number"]
@@ -210,8 +216,10 @@ def main() -> int:
     print(f"✓ PR #{n} 已合并进 main")
     # dev 快进到 main 的合并提交，明天从同一点起（不快进也行，明天第 2 步会把 main 合回来，只是多一个空合并）
     sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    # dev 能快进到 main 就快进；合并期间 dev 多了新提交（常态）就不动，明天第 2 步把 main 合回 dev
     if sh("git", "push", "-q", "origin", "origin/main:refs/heads/dev").returncode:
-        print("ⓘ dev 没能快进到 main（期间有人推了 dev），明天照常合")
+        print("ⓘ dev 没能快进到 main（期间有人推了 dev），明天照常把 main 合回 dev")
+    sh("git", "push", "-q", "origin", f":refs/heads/{side}")   # 删侧分支
     return 0
 
 

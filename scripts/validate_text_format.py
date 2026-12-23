@@ -1319,6 +1319,11 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                         add(r_ov21, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
                     for msg, sub in AC.annotation_warnings(char, ad2):
                         add(r_ov21s, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
+                    if ch.get("punct_file") and os.path.isfile(os.path.join(od, ch["punct_file"])):
+                        pd2, perr2 = jload(os.path.join(od, ch["punct_file"]))
+                        if not perr2 and isinstance(pd2, dict):
+                            for msg, sub in AC.frame_punct_warnings(char, ad2, pd2):
+                                add(r_ov21s, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
             r_ov19["n_scanned"] += 1
             for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
                 add(r_ov19, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")

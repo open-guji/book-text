@@ -19,14 +19,16 @@ API = "https://data.open-guji.com/v1/sql"
 # 候选里的异写／简体按组内正写比；於、乾、幹不是干／于的异写，不收
 ALIAS = dict(zip("宫畵𫝊问扬书画杨闻陈乌鸟间", "宮畫傳問揚書畫楊聞陳烏鳥間"))
 # 书文按刻形记字，这几组上下文说了不算（刺史刻作剌史也录剌）
-SHAPE = {"官宮", "刺剌", "大太", "侯候"}
+SHAPE = {"官宮", "刺剌", "大太", "侯候", "陳陣"}
+# 混用字组只按文意、不看字形（2026-12-23 用户定；登记表在 open-guji-cv config/near_groups/wenyi.json）；全唐文的日曰仍先看字形
+MEANING = {"己已巳", "日曰", "干千于", "天夭", "戊戌戍"}
 TIERS = {
     1: "1 反对：上下文与整理本同字，都不同于机器首选",
     2: "2 反对：上下文与整理本同字，机器首选在字组外或不可靠",
-    3: "3 反对：上下文、整理本、机器各不相同",
+    3: "3 反对：上下文与整理本不同字（机器可能与整理本相同）",
     4: "4 反对：没有整理本可对，或机器首选不可靠",
     5: "5 不定：上下文把握不到 0.9",
-    6: "6 只能看图：官宮刺剌大太侯候，或首选在组外又无整理本支持",
+    6: "6 只能看图：官宮刺剌大太侯候陳陣，或首选在组外又无整理本支持",
     7: "7 支持：上下文与机器首选同字",
     8: "8 没算：书文里找不到这格",
 }
@@ -93,6 +95,14 @@ def tier(r, of):
     return 3 if sure and r["整理本字"] else 4
 
 
+def rule(r, g):
+    if g in SHAPE:
+        return "按刻形"
+    if g in MEANING and not (g == "日曰" and r["书"] == "995ejelvk0") and "于" not in (norm(r["机器首选"]), r["上下文选"]):
+        return "只按文意"
+    return "文意加字形"
+
+
 def save(path, cols, rows):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, cols, delimiter="\t", restval="", extrasaction="ignore", lineterminator="\n")
@@ -144,13 +154,14 @@ def cmd_rank(a, of):
     for r in rows:
         r["_"] = tier(r, of)
         r["档"], r["书名"] = TIERS[r["_"]], title.get(r["书"], r["书"])
+        r["判法"] = rule(r, of[r["字组"]])
         r["_s"] = float(r["机器首选的把握"] or 0) if r["_"] in (5, 7) else -float(r["把握"] or 0)
         r["字组"], r["机器首选"] = of[r["字组"]], r["首选原字"]
         r["u"] = "" if int(r["u"]) == -10**9 else r["u"]
     rows.sort(key=lambda r: (r["_"], r["_s"]))
     for i, r in enumerate(rows, 1):
         r["序"] = i
-    save(a.out, "序 档 书名 册 格 上下文选 把握 机器首选 整理本字 上下文 别书用例 字组 首选来源 现字 待审原因 备注 书 u 条目".split(), rows)
+    save(a.out, "序 档 判法 书名 册 格 上下文选 把握 机器首选 整理本字 上下文 别书用例 字组 首选来源 现字 待审原因 备注 书 u 条目".split(), rows)
     for k, n in sorted(collections.Counter(r["_"] for r in rows).items()):
         print(n, TIERS[k])
 

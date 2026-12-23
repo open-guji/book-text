@@ -6,14 +6,18 @@
     python3 scripts/daily_merge.py --no-merge   # 只开／更新 PR，不合
     python3 scripts/daily_merge.py --dry-run    # 只报 dev 比 main 多了什么
 
-步骤：
-  1. 工作区必须干净；fetch origin main dev，切到 dev（= origin/dev）
+步骤（2026-12-23 起「钉提交」：整班只用一个放行过的提交，中途 dev 再有新提交不受影响，留给下一班）：
+  0. 钉哪个提交：`--pin <sha>`／环境变量 GUJI_MERGE_PIN／标签 `merge-approved`（复查方放行时
+     `git push -f origin <sha>:refs/tags/merge-approved`）；全套合并没有放行记录就不合、退出码 1 报警。
+     `--dry-run`、`--no-merge` 没有放行记录时退回用当时的 origin/dev。
+  1. 工作区必须干净；fetch origin main dev 和标签，切到钉住的提交（工作分支 merge-work）
   2. main 上有 dev 没有的提交（单独 PR 合进 main 的）→ 先 merge 进 dev；冲突就停，报冲突文件
   3. dev 与 main 内容一样 → 什么都不做
   4. 重建 index/texts，有变化就提交到 dev
   5. `local_check.py --all` 必须全过，否则推 dev、开 PR，但不合，退出码 1
-  6. 推 dev；找已开的 dev→main PR，没有就开
-  7. 用 merge commit 合并（不 squash：squash 会让 dev 与 main 分叉，明天的 PR 又带上今天合过的改动），再把 dev 快进到 main
+  6. 推临时分支 merge/<日期>（不推 dev）；找已开的 merge/<日期>→main PR，没有就开
+  7. 用 merge commit 合并（不 squash），再把 main 合回 dev（推被拒就重取 dev 再合再推，最多 4 次；
+     仍不行只报警，不算这班失败）、删临时分支
 退出码：0＝合了或无事可做；1＝检查没过或冲突（PR 留着）；2＝用法／环境问题。
 """
 from __future__ import annotations
@@ -85,10 +89,26 @@ def char_edits_report() -> str:
     return f"改字清单：{len(rows)} 册有未清条目（标点／实体待 A33 用 `char_edits.py sync` 同步）\n" + "\n".join(rows) + "\n"
 
 
+def resolve_pin(ref: str, explicit: bool):
+    """钉住的提交完整 sha；找不到（标签不存在）返回 None；给了但不是 dev 的祖先返回 "BAD"。"""
+    r = sh("git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
+    if r.returncode or not r.stdout.strip():
+        if explicit:
+            print(f"✗ 钉住的提交 {ref} 取不到")
+            return "BAD"
+        return None
+    sha = r.stdout.strip()
+    if sh("git", "merge-base", "--is-ancestor", sha, "origin/dev").returncode:
+        print(f"✗ 钉住的提交 {sha[:9]} 不在 origin/dev 上（被改写过？），不合")
+        return "BAD"
+    return sha
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-merge", action="store_true", help="只开／更新 PR，不合")
     ap.add_argument("--dry-run", action="store_true", help="只报 dev 比 main 多了什么，不改任何东西")
+    ap.add_argument("--pin", "--head", dest="pin", help="本班合哪个提交（缺省：环境变量 GUJI_MERGE_PIN，再缺省：标签 merge-approved）")
     a = ap.parse_args()
 
     if sh("git", "status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -96,7 +116,27 @@ def main() -> int:
         return 2
     # 显式 refspec：单分支克隆（remote.origin.fetch 只有 main）里 `git fetch origin dev` 不更新 origin/dev
     sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main",
+       "+refs/heads/dev:refs/remotes/origin/dev", "+refs/tags/merge-approved:refs/tags/merge-approved")
+    sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main",
        "+refs/heads/dev:refs/remotes/origin/dev", check=True)
+    pin = resolve_pin(a.pin or os.environ.get("GUJI_MERGE_PIN") or "merge-approved", explicit=bool(a.pin or os.environ.get("GUJI_MERGE_PIN")))
+    if pin is None:
+        if a.dry_run or a.no_merge:
+            pin = sh("git", "rev-parse", "origin/dev").stdout.strip()
+            print(f"ⓘ 没有放行记录（标签 merge-approved），本次只看／只开 PR，用当时的 origin/dev {pin[:9]}")
+        elif os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+            print("ⓘ 定时触发且没有放行记录：不合（四班都等复查方放行号，手动触发），不报警")
+            return 0
+        else:
+            print("✗ 今天没合：没有放行记录（没给 --pin／--head／GUJI_MERGE_PIN，也没有标签 merge-approved）。"
+                  "复查方放行后 `git push -f origin <sha>:refs/tags/merge-approved`，再触发。（本作业会变红并开／更新「每日合并失败」issue 报警）")
+            return 1
+    elif pin == "BAD":
+        return 2
+    dev_head = sh("git", "rev-parse", "origin/dev").stdout.strip()
+    if dev_head != pin:
+        ahead = sh("git", "rev-list", "--count", f"{pin}..origin/dev").stdout.strip()
+        print(f"ⓘ 本班只合钉住的提交 {pin[:9]}；dev 现在是 {dev_head[:9]}，比它多 {ahead} 个提交，留给下一班")
     # 浅克隆里两边可能找不到共同祖先（merge 报 unrelated histories），逐步加深到找得到为止
     for depth in (100, 500, 2000):
         if sh("git", "merge-base", "origin/main", "origin/dev").returncode == 0:
@@ -107,9 +147,9 @@ def main() -> int:
         if sh("git", "merge-base", "origin/main", "origin/dev").returncode:
             print("✗ 浅克隆加深后 main 与 dev 仍找不到共同祖先，请 `git fetch --unshallow` 后重跑")
             return 2
-    commits = sh("git", "log", "--oneline", "origin/main..origin/dev").stdout.strip().splitlines()
-    files = sh("git", "diff", "--name-only", "origin/main", "origin/dev").stdout.split()
-    print(f"dev 比 main 多 {len(commits)} 个提交、{len(files)} 个文件")
+    commits = sh("git", "log", "--oneline", f"origin/main..{pin}").stdout.strip().splitlines()
+    files = sh("git", "diff", "--name-only", "origin/main", pin).stdout.split()
+    print(f"钉住的提交 {pin[:9]} 比 main 多 {len(commits)} 个提交、{len(files)} 个文件")
     for c in commits[:30]:
         print("  ", c)
     if a.dry_run:
@@ -118,7 +158,9 @@ def main() -> int:
         print("dev 与 main 内容一样，今天不用合")
         return 0
 
-    sh("git", "checkout", "-q", "-B", "dev", "origin/dev", check=True)
+    sh("git", "checkout", "-q", "-B", "merge-work", pin, check=True)
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")
+    branch = f"merge/{today}"
     if sh("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
         r = sh("git", "merge", "--no-ff", "-q", "origin/main", "-m", "每日合并：先合入 main 的新提交")
         if r.returncode:
@@ -157,25 +199,24 @@ def main() -> int:
     chk = sh(PY, "scripts/local_check.py", "--all")
     ok = chk.returncode == 0
     print(chk.stdout.strip())
-    sh("git", "push", "-q", "origin", "dev", check=True)
+    sh("git", "push", "-q", "-f", "origin", f"HEAD:refs/heads/{branch}", check=True)
 
-    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()
     body = (f"每日 dev→main 合并（{today}，`scripts/daily_merge.py`）。\n\n提交：\n```\n{log[:6000]}\n```\n\n"
             f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}")
-    prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:dev")
+    prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{branch}")
     if prs:
         n = prs[0]["number"]
         gh("-X", "PATCH", f"repos/{REPO}/pulls/{n}", "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")
         print(f"已更新 PR #{n}")
     else:
         try:
-            n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", "head=dev",
+            n = gh(f"repos/{REPO}/pulls", "-X", "POST", "-f", "base=main", "-f", f"head={branch}",
                    "-f", f"title=每日合并 dev→main（{today}）", "-f", f"body={body}")["number"]
             print(f"已开 PR #{n}")
         except RuntimeError as e:
             # 12-22：开 PR 时 502，PR 其实已建成，重试得 422（已存在同 head/base 的 PR）就退出了；先查有没有开着的，有就复用
-            prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:dev")
+            prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{branch}")
             if not prs:
                 raise
             n = prs[0]["number"]
@@ -208,10 +249,24 @@ def main() -> int:
             return 1
         print(f"ⓘ 合并请求报错但 PR #{n} 实际已合并：{str(e)[-120:]}")
     print(f"✓ PR #{n} 已合并进 main")
-    # dev 快进到 main 的合并提交，明天从同一点起（不快进也行，明天第 2 步会把 main 合回来，只是多一个空合并）
-    sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
-    if sh("git", "push", "-q", "origin", "origin/main:refs/heads/dev").returncode:
-        print("ⓘ dev 没能快进到 main（期间有人推了 dev），明天照常合")
+    # 把 main 合回 dev（dev 可能已在本班运行期间前进：重取 dev 再合再推，最多 4 次；仍不行只报警，不算本班失败）
+    for i in range(4):
+        sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/dev:refs/remotes/origin/dev")
+        sh("git", "checkout", "-q", "-B", "dev", "origin/dev", check=True)
+        if sh("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
+            r = sh("git", "merge", "-q", "--no-edit", "origin/main", "-m", "每日合并：把 main 合回 dev")
+            if r.returncode:
+                sh("git", "merge", "--abort")
+                print("⚠ 把 main 合回 dev 冲突，没合；下一班开头会再合，冲突文件请书项目看：" + (r.stdout + r.stderr)[-300:])
+                break
+        if sh("git", "push", "-q", "origin", "dev").returncode == 0:
+            print("已把 main 合回 dev")
+            break
+        print(f"ⓘ 推 dev 被拒（期间有人推了 dev），重取再合（{i + 1}/4）")
+        time.sleep(5)
+    else:
+        print("⚠ 4 次都没能把 main 合回 dev，下一班开头会再合")
+    sh("git", "push", "-q", "origin", "--delete", f"refs/heads/{branch}")
     return 0
 
 

@@ -14,6 +14,7 @@
   索引  重建 index/texts 后工作区不应多出未提交的改动（有就先 git add／提交）
   锚点  check_anchor_drift.py：char 改动后，rule:* 断点／标题仍留在旧格号上则失败
   u     check_u_continuity.py：char 改动后，旧版的字格永久编号 u 要么还在、要么进了 u_retired
+  漏标  check_punct_coverage.py：改动的册里连续 120 字以上没有任何标点则失败；整段没专名只提示
   暂缓表 publish-hold.json 格式（check_publish_hold.py；没有文件或空表算通过；写坏会让整趟发布停下）
   出处  格变动出处（check_cell_provenance.py，只告警）：char 里有格变了，提交信息的「版本记录」行要有意见 id／事件 id／r 号／GUJI 卡号
 没做：manifest／index 的 schema 校验（需要 guji-format 副本）、pin-drift、单元测试；这几项仍可手动跑，或随夜间全量 CI 兜底。
@@ -131,6 +132,13 @@ def main():
         print(r.stdout.rstrip())
         report("u 连续性（旧 u 还在或已登记作废）", r.returncode == 0,
                "" if r.returncode == 0 else "见上；补字删字用 scripts/book-text/char_edits.py uid 发号、记作废")
+
+    # 整段漏标（2026-12-24，26 册尾段没标点事件）
+    r = sh(PY, "scripts/check_punct_coverage.py", *(["--all"] if args.all else ["--base", args.base]))
+    print(r.stdout.rstrip())
+    if r.returncode and r.stderr.strip():
+        print(r.stderr.rstrip()[-800:])
+    report("标点没有整段漏标", r.returncode == 0, "" if r.returncode == 0 else "见上；补齐再推")
 
     if args.dev:
         print("跳过  索引 index/texts（dev 上不提交，每日合并时重建）")

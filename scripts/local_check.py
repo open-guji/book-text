@@ -144,6 +144,10 @@ def main():
         report("索引 index/texts 与数据一致", r.returncode == 0 and not new,
                "重建后多出未提交的改动，请 git add／提交 index/texts" if new else "")
 
+    # 夹注读序可疑（ZM 12-24，殿本 01 册 88:2／182:9）：只告警，不影响退出码
+    r = sh(PY, "scripts/check_jiazhu_order.py", "--base", args.base)
+    print(r.stdout.strip() or "夹注读序：（无输出）")
+
     # 格变动出处（GUJI-733）：缺省只告警，不影响退出码；跑顺后改 --strict 转红
     r = sh(PY, "scripts/check_cell_provenance.py", "--base", args.base)
     print(r.stdout.strip() or "格变动出处：（无输出）")

@@ -29,6 +29,18 @@ def test_book_override_and_count():
     assert len(probs) == 1 and "7 格" in probs[0][0]
 
 
+def test_wenyuange_unified_bie():
+    """文渊阁统一「别」（逐册铺开）：book 层 null 去掉 default 的 别→別，并加 別→别；_vols 只对列出的册生效；其他书不变。"""
+    cp = {"default": {"别": "別"}, "books": {"b": {"_vols": ["05"], "别": None, "別": "别"}, "c": {"别": None, "別": "别"}}}
+    norm = V.codepoint_map_for(cp, "b", "05")
+    assert norm == {"別": "别"}
+    assert {s for _, s in V.noncanon_problems(_char("別", "别"), norm)} == {"別→别"}
+    assert V.codepoint_map_for(cp, "b", "06") == {"别": "別"}
+    assert V.codepoint_map_for(cp, "c", "99") == {"別": "别"}
+    real = V.load_codepoints()
+    assert V.codepoint_map_for(real, "96mid1ogzk", "01")["别"] == "別"
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

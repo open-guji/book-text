@@ -48,6 +48,19 @@ def changed_entries(base):
     return sorted(entries)
 
 
+#: 改了这些「规则文件」，所有书的格式校验结果都可能变（例：往 codepoints.json 加归一键而书文还没改，
+#: 12-24 刋→刊 只加了键，提交时 local_check 只看改动条目＝全绿，每日合并 --all 才整班判红、挡住合并）。
+RULE_FILES = ("scripts/codepoints.json", "scripts/validate_text_format.py", "scripts/annotation_check.py")
+
+
+def rules_changed(base):
+    mb = sh("git", "merge-base", "HEAD", base)
+    ref = mb.stdout.strip() if mb.returncode == 0 else base
+    files = set(sh("git", "diff", "--name-only", ref).stdout.split())
+    files |= set(sh("git", "ls-files", "-m", "-o", "--exclude-standard").stdout.split())
+    return sorted(f for f in files if f in RULE_FILES)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default="origin/main", help="对比基准，缺省 origin/main")
@@ -58,13 +71,20 @@ def main():
     if args.dev and args.base == "origin/main":
         args.base = "origin/dev"
 
+    full_format = args.all
+    if not args.all:
+        _rc = rules_changed(args.base)
+        if _rc:
+            print(f"改了规则文件 {', '.join(_rc)}：影响所有书，V2 格式校验改查全仓（加归一键要和书文改字放同一个提交）")
+            full_format = True
+
     results = []
 
     def report(name, ok, detail=""):
         results.append(ok)
         print(f"{'通过' if ok else '失败'}  {name}" + (f"  {detail}" if detail else ""))
 
-    if args.all:
+    if full_format:
         targets = [None]
     else:
         targets = changed_entries(args.base)
@@ -131,6 +151,10 @@ def main():
         new = after - before
         report("索引 index/texts 与数据一致", r.returncode == 0 and not new,
                "重建后多出未提交的改动，请 git add／提交 index/texts" if new else "")
+
+    # 夹注读序可疑（ZM 12-24，殿本 01 册 88:2／182:9）：只告警，不影响退出码
+    r = sh(PY, "scripts/check_jiazhu_order.py", "--base", args.base)
+    print(r.stdout.strip() or "夹注读序：（无输出）")
 
     # 格变动出处（GUJI-733）：缺省只告警，不影响退出码；跑顺后改 --strict 转红
     r = sh(PY, "scripts/check_cell_provenance.py", "--base", args.base)

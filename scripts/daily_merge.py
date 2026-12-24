@@ -125,8 +125,11 @@ def main() -> int:
             pin = sh("git", "rev-parse", "origin/dev").stdout.strip()
             print(f"ⓘ 没有放行记录（标签 merge-approved），本次只看／只开 PR，用当时的 origin/dev {pin[:9]}")
         elif os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-            print("ⓘ 定时触发且没有放行记录：不合（四班都等复查方放行号，手动触发），不报警")
-            return 0
+            # 12-24 20:4xZ 改（总管令）：定时触发到班、dev 比 main 多、却没有放行记录＝这班没人要放行号，不能悄悄退出
+            #（19:30Z 班就这样漏了一小时没人知道）。工作流 check 作业保证到这里时 dev 确有 main 缺的提交；本作业变红并开／更新「每日合并失败」issue，提醒 GM2 与 GM4。
+            print("⚠ 定时触发、dev 比 main 多，但没有放行记录（没给 --pin／GUJI_MERGE_PIN，也没有标签 merge-approved）：这班还没人要放行号。"
+                  "请 GM4 向 GM2 要放行号后手动触发（带 pin）。本作业变红并开 issue 提醒。")
+            return 1
         else:
             print("✗ 今天没合：没有放行记录（没给 --pin／--head／GUJI_MERGE_PIN，也没有标签 merge-approved）。"
                   "复查方放行后 `git push -f origin <sha>:refs/tags/merge-approved`，再触发。（本作业会变红并开／更新「每日合并失败」issue 报警）")

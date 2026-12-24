@@ -17,18 +17,18 @@ from model import groups
 
 API = "https://data.open-guji.com/v1/sql"
 # 候选里的异写／简体按组内正写比；於、乾、幹不是干／于的异写，不收
-ALIAS = dict(zip("宫畵𫝊问扬书画杨闻陈乌鸟间", "宮畫傳問揚書畫楊聞陳烏鳥間"))
+ALIAS = {**dict(zip("宫畵𫝊问扬书画杨闻陈乌鸟间", "宮畫傳問揚書畫楊聞陳烏鳥間")), "\uef6e": "揚", "\ue3d0": "兔"}  # 后两个是整理本的私用码，已定的归字
 # 书文按刻形记字，这几组上下文说了不算（刺史刻作剌史也录剌）
 SHAPE = {"官宮", "刺剌", "大太", "侯候", "陳陣"}
 # 混用字组只按文意、不看字形（2026-12-23 用户定；登记表在 open-guji-cv config/near_groups/wenyi.json）；全唐文的日曰仍先看字形
 MEANING = {"己已巳", "日曰", "干千于", "天夭", "戊戌戍"}
 TIERS = {
     1: "1 反对：上下文与整理本同字，都不同于机器首选",
-    2: "2 反对：上下文与整理本同字，机器首选在字组外或不可靠",
+    2: "2 反对：上下文与整理本同字，机器首选不可靠",
     3: "3 反对：上下文与整理本不同字（机器可能与整理本相同）",
     4: "4 反对：没有整理本可对，或机器首选不可靠",
     5: "5 不定：上下文把握不到 0.9",
-    6: "6 只能看图：官宮刺剌大太侯候陳陣，或首选在组外又无整理本支持",
+    6: "6 只能看图：官宮刺剌大太侯候陳陣，或整理本字、机器首选在字组外",
     7: "7 支持：上下文与机器首选同字",
     8: "8 没算：书文里找不到这格",
 }
@@ -80,16 +80,18 @@ def choose(doc, of):
 def tier(r, of):
     if not r.get("上下文选"):
         return 8
+    g = of[r["字组"]]
+    ref, sure, inside = norm(r["整理本字"]), r["首选来源"] == "字形库首位", r["机器首选"] in g
+    if ref and ref not in g or sure and not inside:  # 正确字可能不在比较范围内，上下文怎么选都不算数
+        return 6
     if r["建议"] == "不定":
         return 5
     if r["建议"] == "支持":
         return 7
-    g = of[r["字组"]]
-    sure, inside = r["首选来源"] == "字形库首位", r["机器首选"] in g
     if g in SHAPE:
         return 6
-    if r["整理本字"] and norm(r["整理本字"]) == r["上下文选"]:
-        return 1 if inside and sure else 2
+    if ref == r["上下文选"]:
+        return 1 if sure else 2
     if not inside:
         return 6
     return 3 if sure and r["整理本字"] else 4

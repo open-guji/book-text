@@ -21,6 +21,10 @@ on:
         type: choice
         default: merge
         options: [merge, no-merge, dry-run]
+      pin:
+        description: '本班合哪个提交（完整 sha，复查方放行的那个）；留空用标签 merge-approved'
+        type: string
+        required: false
 
 concurrency:
   group: daily-merge
@@ -79,6 +83,8 @@ jobs:
 
       - name: daily_merge.py
         id: merge
+        env:
+          GUJI_MERGE_PIN: ${{ inputs.pin }}
         run: |
           case "${{ inputs.mode }}" in
             dry-run)  flag=--dry-run ;;

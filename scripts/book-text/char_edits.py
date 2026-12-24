@@ -298,6 +298,11 @@ def sync(vdir, chapter, dry_run=False, out=None):
             if hit:
                 touched_ents.append((x.get("id"), x["text"], "".join(txt), (x.get("target") or {}).get("status"),
                                      (x.get("target") or {}).get("canonical_name"), OV.effective_source(x, files["entity"][1])))
+                tg = x.get("target") or {}
+                if tg.get("status") == "new_candidate" and tg.get("canonical_name") == x["text"]:
+                    # 新候选的 canonical_name 是建条目时从 text 抄的，还没挂库里正名：随 text 同改，免得「text 改了、正名还是旧字」
+                    # （全唐文 12-24：別→别、王→玉 之后各留下一批对不上的 canonical_name）；matched／已挂库的正名不动
+                    tg["canonical_name"] = "".join(txt)
                 x["text"] = "".join(txt)
                 changed["entity"] += 1
     # 清单里各层都已对上的格清掉

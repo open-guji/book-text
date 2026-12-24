@@ -384,10 +384,21 @@ def load_codepoints(path=None):
         return json.load(fh)
 
 
-def codepoint_map_for(cp, book_id):
-    """本册归一表：default < books[book_id]。"""
+def codepoint_map_for(cp, book_id, stem=None):
+    """本册归一表：default < books[book_id]。books 条目里 `_vols`（册号文件名前缀列表）若有，只对这些册生效（逐册铺开用，
+    铺完去掉 `_vols`）；值为 null 表示本册去掉 default 里的这一条（如文渊阁统一「别」，去掉 default 的 别→別）。"""
     m = dict(cp.get("default") or {})
-    m.update((cp.get("books") or {}).get(book_id) or {})
+    ov = (cp.get("books") or {}).get(book_id) or {}
+    vols = ov.get("_vols")
+    if vols is not None and stem not in vols:
+        return m
+    for k, v in ov.items():
+        if k == "_vols":
+            continue
+        if v is None:
+            m.pop(k, None)
+        else:
+            m[k] = v
     return m
 
 
@@ -1325,7 +1336,7 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                             for msg, sub in AC.frame_punct_warnings(char, ad2, pd2):
                                 add(r_ov21s, apath, f"{apath}: {msg}", sub=f"{stem}:{sub}")
             r_ov19["n_scanned"] += 1
-            for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "")):
+            for msg, sub in noncanon_problems(char, codepoint_map_for(_codepoints, char.get("book_id") or "", stem)):
                 add(r_ov19, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
             r_ov12["n_scanned"] += 1
             want_heads = []

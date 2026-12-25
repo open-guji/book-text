@@ -218,3 +218,24 @@ def test_frame_punct_warnings_inner_marks_in_split_frame():
     assert AC.frame_punct_warnings(char(cs), a, ok) == []
     w = AC.frame_punct_warnings(char(cs), a, bad)
     assert len(w) == 1 and "27:7:5后》" in w[0][0]
+
+
+# ── glyph（异体字形／磨损污渍，2026-12-25） ───────────────────────────────
+
+def glyph(kind="variant", **kw):
+    e = {"id": "n00002", "type": "glyph", "kind": kind, "text": "增",
+         "anchor": {"start": "27:7:4", "end": "27:7:4"}, "u_start": 4, "u_end": 4, "source": "human:web"}
+    e.update(kw)
+    return e
+
+
+def test_glyph_ok_both_kinds_on_one_cell():
+    a = ann(glyph("variant"), glyph("worn", id="n00003"))
+    assert AC.annotation_problems(char(CELLS), a) == []
+
+
+def test_glyph_must_be_one_cell_no_role():
+    bad = glyph(text="增十", anchor={"start": "27:7:4", "end": "27:7:5.1"}, u_end=5)
+    assert "0:glyph_one" in subs(AC.annotation_problems(char(CELLS), ann(bad)))
+    assert any(s.endswith(":role") for s in subs(AC.annotation_problems(char(CELLS), ann(glyph(role="zeng")))))
+    assert any(s.endswith(":kind") for s in subs(AC.annotation_problems(char(CELLS), ann(glyph("square")))))

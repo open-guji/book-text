@@ -26,7 +26,8 @@ KEY_RE = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)((?:[ab]{1,2})?)(?:\.([1-9]))?$")
 ID_RE = re.compile(r"^n\d{5}$")
 
 # 11 §3.3 登记表：type → kind → role（只有 frame＋circle 有 role）
-TYPES = {"frame": {"circle": ("stroke_count", "zeng"), "shuming": (), "square": (), "other": ()}}
+TYPES = {"frame": {"circle": ("stroke_count", "zeng"), "shuming": (), "square": (), "other": ()},
+         "glyph": {"variant": (), "worn": ()}}      # glyph：异体字形／磨损污渍，只框一个格（2026-12-25）
 STROKE_MAX = 60
 
 _DIGIT = {c: i for i, c in enumerate("一二三四五六七八九", 1)}
@@ -186,6 +187,8 @@ def annotation_problems(char, ann):
                 out.append((f"{tag} 的 role={role!r} 不合法：{ty}＋{kd} 的 role 只能是 {'、'.join(TYPES[ty][kd]) or '（不许写 role）'}", f"{n}:role"))
             if kd == "other" and not (isinstance(e.get("note"), str) and e["note"]):
                 out.append((f"{tag} kind=other 必须写 note", f"{n}:note"))
+        if ty == "glyph" and (e.get("parts") or e.get("u_start") != e.get("u_end")):
+            out.append((f"{tag} 是 glyph，只能框一个格（u_start＝u_end，不许 parts）", f"{n}:glyph_one"))
         text = e.get("text")
         if not isinstance(text, str) or not text:
             out.append((f"{tag} 缺校验字 text", f"{n}:text"))

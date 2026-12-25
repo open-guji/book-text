@@ -1,17 +1,23 @@
 {
   "$schema": "https://open-guji.org/schema/entity/v0.4.json",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "text_version": "0.1.11",
   "default_source": "claude:MJ-dianjiao-1209",
   "book_id": "99k3i35yww",
   "metadata": {"title": "脉經·卷八", "creator": "claude:MJ-dianjiao-1209", "base_edition": "original", "description": "人工智能逐段标点、分段与专名初标（判字同遍，两路），正文字符不改；专名全 new_candidate 待挂库。"},
   "volume": 5,
   "entities": [
-    {"id": "e00001", "type": "office", "text": "朝散大夫", "anchor": {"start": "5:2:1", "end": "5:2:4"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 22, "u_end": 24},
-    {"id": "e00002", "type": "office", "text": "光祿卿", "anchor": {"start": "5:2:6", "end": "5:2:8"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 25, "u_end": 26},
-    {"id": "e00003", "type": "office", "text": "直秘閣", "anchor": {"start": "5:2:9", "end": "5:2:11"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 13164, "u_end": 28},
-    {"id": "e00004", "type": "office", "text": "判登聞檢院", "anchor": {"start": "5:2:12", "end": "5:2:16"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 29, "u_end": 32},
-    {"id": "e00005", "type": "office", "text": "上護軍", "anchor": {"start": "5:2:17", "end": "5:2:19"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 33, "u_end": 34},
-    {"id": "e00006", "type": "people", "text": "林億", "anchor": {"start": "5:2:21", "end": "5:2:22"}, "target": {"status": "new_candidate"}, "source": "claude:MJ-dianjiao-1209", "u_start": 35, "u_end": 36}
+    {"id": "e00001", "type": "office", "text": "朝散大夫", "anchor": {"start": "5:2:1", "end": "5:2:4"}, "target": {"status": "matched", "entity_id": "hixia8mwssu8", "canonical_name": "朝散大夫", "by": "claude:Model-recheck-1225"}, "source": "claude:MJ-dianjiao-1209", "u_start": 22, "u_end": 24},
+    {"id": "e00002", "type": "office", "text": "光祿卿", "anchor": {"start": "5:2:6", "end": "5:2:8"}, "target": {"status": "matched", "entity_id": "hixia8n4wyyq", "canonical_name": "光祿寺卿", "by": "claude:Model-recheck-1225"}, "source": "claude:MJ-dianjiao-1209", "u_start": 25, "u_end": 26},
+    {"id": "e00003", "type": "office", "text": "直秘閣", "anchor": {"start": "5:2:9", "end": "5:2:11"}, "target": {"status": "matched", "entity_id": "hixia8p1wf0g", "canonical_name": "直祕閣", "by": "claude:Model-recheck-1225"}, "source": "claude:MJ-dianjiao-1209", "u_start": 13164, "u_end": 28},
+    {"id": "e00005", "type": "office", "text": "上護軍", "anchor": {"start": "5:2:17", "end": "5:2:19"}, "target": {"status": "matched", "entity_id": "hixikfedch1i", "canonical_name": "上護軍", "by": "claude:Model-recheck-1225"}, "source": "claude:MJ-dianjiao-1209", "u_start": 33, "u_end": 34},
+    {"id": "e00006", "type": "people", "text": "林億", "anchor": {"start": "5:2:21", "end": "5:2:22"}, "target": {"status": "matched", "entity_id": "hixidhvso60c", "canonical_name": "林億", "by": "claude:Model-recheck-1225"}, "source": "claude:MJ-dianjiao-1209", "u_start": 35, "u_end": 36},
+    {"id": "e00007", "type": "work", "text": "千金方", "anchor": {"start": "12:9:19a", "end": "12:9:19b"}, "u_start": 1915, "u_end": 1917, "target": {"status": "matched", "entity_id": "d59f28m5jc3l", "canonical_name": "千金方", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00008", "type": "work", "text": "巢原", "anchor": {"start": "16:10:2a", "end": "16:10:3a"}, "u_start": 2900, "u_end": 2901, "target": {"status": "matched", "entity_id": "d59f29k7nhts", "canonical_name": "巢氏諸病源候論", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00009", "type": "work", "text": "要畧", "anchor": {"start": "19:3:2a", "end": "19:3:3a"}, "u_start": 3487, "u_end": 3488, "target": {"status": "matched", "entity_id": "d59f23jjpk3k", "canonical_name": "金匱要略", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00010", "type": "work", "text": "要畧", "anchor": {"start": "19:3:14a", "end": "19:3:15a"}, "u_start": 3502, "u_end": 3503, "target": {"status": "matched", "entity_id": "d59f23jjpk3k", "canonical_name": "金匱要略", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00011", "type": "work", "text": "要畧", "anchor": {"start": "52:2:4a", "end": "52:2:5a"}, "u_start": 11462, "u_end": 11463, "target": {"status": "matched", "entity_id": "d59f23jjpk3k", "canonical_name": "金匱要略", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00012", "type": "work", "text": "千金", "anchor": {"start": "52:2:6a", "end": "52:2:1b"}, "u_start": 11464, "u_end": 11465, "target": {"status": "matched", "entity_id": "d59f28m5jc3l", "canonical_name": "千金方", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"},
+    {"id": "e00013", "type": "work", "text": "外䑓", "anchor": {"start": "52:2:2b", "end": "52:2:3b"}, "u_start": 11466, "u_end": 11467, "target": {"status": "matched", "entity_id": "d59f28lfxvk6", "canonical_name": "外臺秘要方", "by": "claude:Model-recheck-1225"}, "source": "claude:Model-recheck-1225"}
   ]
 }

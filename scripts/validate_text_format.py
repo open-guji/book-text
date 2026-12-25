@@ -87,6 +87,7 @@ def mask_inert(text: str) -> str:
     return text
 
 
+LONG_HEADING_MAX = 60   # F-OV-12L：目录标题超过此字数告警（见规则注释）
 _ANGLE_JZ_RE = re.compile(r"⟨([^⟨⟩]*)⟩")
 _HEX_RE = re.compile(r"〔([^〔〕]*)〕")
 _WIDE_PAREN_RE = re.compile(r"（（(.*?)））", re.S)
@@ -1131,6 +1132,11 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     #         章条目的 headings（目录缓存，spec/07 §3.3）须与 punct 现算的一致（build_texts_index.py 生成，不手改）；
     #         heading_levels 若有须是字符串列表。
     r_ov12 = rule("F-OV-12", "HARD")
+    # F-OV-12L（2026-12-25）标题过长：标题符到下一个分段符之间的原文（目录里的标题）超过 LONG_HEADING_MAX 字，多半是标题后漏了分段符，
+    #         整段正文被当成标题（后汉书 11 王常传标题 1887 字）。阈值 60：全书目录 28,161 条标题里 99.9% ≤68、中位 7、
+    #         ≥60 的只有 45 条。先 SOFT 只告警；书线补完存量后改 HARD（存量进基线、新增拦）。
+    #         真有长标题（如全唐文长题目）的放行办法：标题符上写 label（显式标题名），或 toc:false；这两种不报。
+    r_ov12l = rule("F-OV-12L", "SOFT")
     # F-OV-13 图片格与插图块（guji-format 09、02 §4.7，GUJI-737）：char 有图就须声明 fig_file；fig.json 与 char／cord／norm／
     #         图片文件对得上（引用、kind、页与框、文件存在、sha256、≤1 MB、SVG 无脚本外链）；norm 不许有图片格。
     r_ov13 = rule("F-OV-13", "HARD")
@@ -1374,6 +1380,13 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                     if not any(isinstance(m, dict) and m.get("kind") == "heading" for m in (cd.get("punctuations") or [])):
                         add(r_ov12, cf, f"{cf}: 册 {stem} punct 没有任何标题符（至少要有卷首／篇题标题符）", sub=f"{stem}:noheading")
                     want_heads = OV.extract_headings(char, cd)
+                    r_ov12l["n_scanned"] += 1
+                    _fixed = {m.get("anchor") for m in (cd.get("punctuations") or [])
+                              if isinstance(m, dict) and m.get("kind") == "heading" and isinstance(m.get("label"), str) and m["label"].strip()}
+                    for h in want_heads:
+                        if len(h.get("label") or "") > LONG_HEADING_MAX and h.get("anchor") not in _fixed:
+                            add(r_ov12l, cf, f"{cf}: 册 {stem} 标题 {h['anchor']} 长 {len(h['label'])} 字（>{LONG_HEADING_MAX}），多半标题后漏了分段符："
+                                f"{h['label'][:20]}…；补分段符，或在标题符上写 label／toc:false 放行", sub=f"{stem}:{h['anchor']}")
                 v, ctv = cd.get("version"), cd.get("text_version")
                 vt, ctvt = OV.parse_version(v), OV.parse_version(ctv)
                 ce_layers[line] = (cd, ctv)

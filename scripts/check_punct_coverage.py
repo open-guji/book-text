@@ -10,6 +10,11 @@
   告警  连续 45～119 字没有标点（多是官衔、目录、缺字页，看一眼即可）
   告警  连续 900 字以上没有一个专名，而照该册其余部分的密度本该有 30 个以上
 退出码 1 = 有失败项。
+
+待补标点页（2026-12-25，GM2）：原本 0 格的页换进新字时，那页还没有标点，会让整册连续无标点超限、死结（先换字、后补标点）。
+`scripts/punct_pending.tsv`（表头 册路径／页／记于／理由；换包 `guji swap book-text` 在这页原本 0 格、换后无标点时自己记一行）
+列出的页：本页的格不算「没标点」、不触发失败，只提示「待补标点 N 页」；补完（本页出现任何标点）仍留在清单里就失败，要求删行，
+免得清单长成永久豁免。只限清单里的页，不整册豁免。
 """
 import argparse
 import json
@@ -33,6 +38,18 @@ def runs(n, marked):
         prev = max(prev, i + 1)
 
 
+def load_pending():
+    """{册路径(不带后缀): {页}}；读不到＝空。"""
+    f = ROOT / "scripts" / "punct_pending.tsv"
+    out = {}
+    if f.exists():
+        for ln in f.read_text(encoding="utf8").splitlines()[1:]:
+            c = ln.split("\t")
+            if len(c) >= 2 and c[1].strip().isdigit():
+                out.setdefault(c[0].strip(), set()).add(int(c[1]))
+    return out
+
+
 def check_volume(stem):
     """stem：不带后缀的册路径。返回 (失败, 告警) 两列说明文字。"""
     char, punct, entity = (Path(f"{stem}{s}") for s in LAYERS)
@@ -51,7 +68,22 @@ def check_volume(stem):
     def pos(u, anchor):
         return at.get(u, at.get(anchor)) if u is not None else at.get(anchor)
 
-    marks = {pos(m.get("u"), m.get("anchor")) for m in json.loads(punct.read_text(encoding="utf8"))["punctuations"]} - {None}
+    puncts = json.loads(punct.read_text(encoding="utf8"))["punctuations"]
+    marks = {pos(m.get("u"), m.get("anchor")) for m in puncts} - {None}
+    try:
+        rel = Path(stem).relative_to(ROOT).as_posix()
+    except ValueError:
+        rel = name
+    pend = load_pending().get(rel, set())
+    if pend:
+        pend_idx = {i for i, (pg, _) in enumerate(cells) if pg in pend}
+        done = sorted({cells[i][0] for i in marks if i in pend_idx})
+        if done:
+            fails.append(f"{name} 待补标点清单里的页 {done} 已有标点，请从 scripts/punct_pending.tsv 删掉这些行")
+        left = sorted(pend - set(done))
+        if left:
+            warns.append(f"{name} 待补标点 {len(left)} 页未补：{left}（scripts/punct_pending.tsv）")
+        marks = marks | pend_idx          # 清单页的格当作已标，不触发连续无标点
     for s, e in runs(len(cells), marks):
         n = sum(c["c"] not in "□■" for _, c in cells[s:e])
         if n >= WARN:

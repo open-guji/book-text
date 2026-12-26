@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""每日合并的「暂缓册」：名单里的册这一班保持 main 上的版本，其余照合；合回 dev 时 dev 上的新内容原样保留（GM2 12-26，协调者令，待 GM4 评审）。
+
+名单 `scripts/merge_hold.json`：{"holds": [{"ws": "988mhdsvsz", "vols": ["03", "04"], "why": "…", "by": "GM2", "since": "2026-12-26", "until": "撤销条件"}]}
+每条必须写明 why／by／until，缺了就报错、不合（免得忘了撤）。名单在 dev 上，撤销＝删掉这一条。
+
+做法（scripts/daily_merge.py 调用）：
+  1. 钉住提交、合入 main 的新提交之后：``apply_hold``——暂缓册的所有文件（``<册>.*``、lineage／fig 下同册的文件）改回 main 版（main 没有的删掉）；
+     ``default/index.json`` 里暂缓册的章节条目也换成 main 的（别的册照 dev），然后提交「每日合并：暂缓册保持 main 版」。
+  （已知缺口：index.json 顶层字段、书根 manifest.json 不在暂缓范围内；以后别的册要用再补。）
+  2. 合并进 main 后把 main 合回 dev：``merge_back``——先照常合，暂缓册的文件和 index.json 一律取 dev 现有的，不让「改回」提交盖掉 dev 上的新内容；
+     撤了名单之后，下一班 dev 与 main 就只差这些册的新内容，干净合入。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+HOLD_FILE = "scripts/merge_hold.json"
+
+
+def sh(*cmd, check=False):
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"{' '.join(cmd)}\n{r.stdout[-800:]}{r.stderr[-800:]}")
+    return r
+
+
+def load_holds(ref: str | None = None) -> list[dict]:
+    """名单；``ref`` 给了就读那个提交里的（钉住的提交），否则读工作区。没有文件＝没有暂缓。条目缺 why／by／until 报错。"""
+    if ref:
+        r = sh("git", "show", f"{ref}:{HOLD_FILE}")
+        if r.returncode:
+            return []
+        text = r.stdout
+    else:
+        p = os.path.join(ROOT, HOLD_FILE)
+        if not os.path.exists(p):
+            return []
+        text = open(p, encoding="utf-8").read()
+    holds = (json.loads(text) or {}).get("holds") or []
+    for h in holds:
+        for k in ("ws", "vols", "why", "by", "until"):
+            if not h.get(k):
+                raise ValueError(f"{HOLD_FILE} 条目缺 {k}：{h}（暂缓必须写清原因、谁加的、什么条件撤）")
+    return holds
+
+
+def _book_dir(ws: str) -> str:
+    return f"Book/{ws[-3]}/{ws[-2]}/{ws[-1]}/{ws}/default"
+
+
+def held_paths(refs: list[str], holds: list[dict]) -> list[str]:
+    """暂缓册在这些提交里出现过的所有文件（并集；不含 index.json，它按章节拆开处理）。"""
+    out: set[str] = set()
+    for h in holds:
+        base = _book_dir(h["ws"])
+        for ref in refs:
+            names = sh("git", "ls-tree", "-r", "--name-only", ref, base + "/").stdout.split("\n")
+            for n in names:
+                rel = n[len(base) + 1:]
+                if not rel or rel == "index.json":
+                    continue
+                for v in h["vols"]:
+                    # 册文件 03.char.json；lineage/packs/03.jsonl、lineage/revisions/03-xxx.tsv；fig/03/…
+                    if re.match(rf"^{re.escape(v)}[.\-]", os.path.basename(rel)) or f"/{v}/" in "/" + rel:
+                        out.add(n)
+                        break
+    return sorted(out)
+
+
+def _patch_index(ws: str, vols: list[str], main_ref: str) -> bool:
+    """default/index.json：暂缓册的章节条目换成 main 的；main 没有的章节条目删掉；别的册不动。返回有没有改。"""
+    path = f"{_book_dir(ws)}/index.json"
+    cur = json.load(open(os.path.join(ROOT, path), encoding="utf-8"))
+    r = sh("git", "show", f"{main_ref}:{path}")
+    main = json.loads(r.stdout) if r.returncode == 0 else {"chapters": []}
+    key = lambda c: str(c.get("file") or c.get("n"))          # noqa: E731
+    mv = {key(c): c for c in main.get("chapters", [])}
+    new, changed = [], False
+    for c in cur.get("chapters", []):
+        if key(c) in vols:
+            if key(c) in mv:
+                changed |= c != mv[key(c)]
+                new.append(mv[key(c)])
+            else:
+                changed = True
+            continue
+        new.append(c)
+    if changed:
+        dropped = len(new) != len(cur.get("chapters", []))
+        cur["chapters"] = new
+        if dropped:
+            cur["total_chapters"] = len(new)
+        with open(os.path.join(ROOT, path), "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    return changed
+
+
+def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
+    """在工作区（已切到钉住的提交并合入 main）把暂缓册改回 main 版并提交。返回改动的路径。"""
+    if not holds:
+        return []
+    paths = held_paths(["HEAD", main_ref], holds)
+    done = []
+    for p in paths:
+        in_main = sh("git", "cat-file", "-e", f"{main_ref}:{p}").returncode == 0
+        in_head = os.path.exists(os.path.join(ROOT, p))
+        if in_main:
+            sh("git", "checkout", main_ref, "--", p, check=True)
+        elif in_head:
+            sh("git", "rm", "-q", "-f", p, check=True)
+        else:
+            continue
+        done.append(p)
+    for h in holds:
+        if _patch_index(h["ws"], h["vols"], main_ref):
+            done.append(f"{_book_dir(h['ws'])}/index.json")
+            sh("git", "add", f"{_book_dir(h['ws'])}/index.json", check=True)
+    if sh("git", "status", "--porcelain", "--untracked-files=no").stdout.strip():
+        why = "；".join(f"{h['ws']} 册{','.join(h['vols'])}（{h['why']}；{h['by']}；撤：{h['until']}）" for h in holds)
+        sh("git", "commit", "-q", "-a", "-m", f"每日合并：暂缓册保持 main 版：{why}", check=True)
+    # 断言：暂缓册的文件对 main 必须没有差异（有就是没改回干净，不能带着往下合）
+    diff = sh("git", "diff", "--name-only", main_ref, "HEAD", "--", *paths).stdout.split() if paths else []
+    if diff:
+        raise RuntimeError(f"暂缓册文件改回 main 版后仍与 main 有差异，停：{diff[:5]}")
+    for h in holds:
+        cur = json.load(open(os.path.join(ROOT, f"{_book_dir(h['ws'])}/index.json"), encoding="utf-8"))
+        r = sh("git", "show", f"{main_ref}:{_book_dir(h['ws'])}/index.json")
+        main = json.loads(r.stdout) if r.returncode == 0 else {"chapters": []}
+        mv = {str(c.get("file") or c.get("n")): c for c in main.get("chapters", [])}
+        for c in cur.get("chapters", []):
+            k = str(c.get("file") or c.get("n"))
+            if k in h["vols"] and c != mv.get(k):
+                raise RuntimeError(f"index.json 里暂缓册 {k} 的章节条目与 main 不同，停")
+    return done
+
+
+def merge_back(holds: list[dict], main_ref: str = "origin/main") -> bool:
+    """在 dev 上合入 main；暂缓册的文件和 index.json 取 dev 现有的。``holds`` 必须是 main() 开头读到的那一份（同一班前后同一份，
+    合并期间名单被撤也不改变做法）。成功 True；有暂缓册之外的冲突或还原失败 False（已 abort）。"""
+    if not holds:
+        r = sh("git", "merge", "-q", "--no-edit", main_ref, "-m", "每日合并：把 main 合回 dev")
+        if r.returncode:
+            sh("git", "merge", "--abort")
+        return r.returncode == 0
+    paths = held_paths(["HEAD", main_ref], holds) + [f"{_book_dir(h['ws'])}/index.json" for h in holds]
+    sh("git", "merge", "-q", "--no-commit", "--no-ff", main_ref)
+    for p in paths:
+        if sh("git", "cat-file", "-e", f"HEAD:{p}").returncode == 0:
+            r = sh("git", "checkout", "HEAD", "--", p)
+        else:
+            r = sh("git", "rm", "-q", "-f", "--ignore-unmatch", p)
+        if r.returncode:                                   # 还原失败就停、不推（调用方见 False 只报警）
+            sh("git", "merge", "--abort")
+            return False
+    left = sh("git", "diff", "--name-only", "--diff-filter=U").stdout.split()
+    if left:
+        sh("git", "merge", "--abort")
+        return False
+    if sh("git", "add", "-A", *paths).returncode:
+        sh("git", "merge", "--abort")
+        return False
+    r = sh("git", "commit", "-q", "-m", "每日合并：把 main 合回 dev（暂缓册保留 dev 现有内容）")
+    return r.returncode == 0

@@ -32,6 +32,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import merge_hold  # noqa: E402  暂缓册（scripts/merge_hold.json），见该模块说明
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 REPO = "open-guji/book-text"
 PY = sys.executable
@@ -193,6 +196,12 @@ def main() -> int:
             sh("git", "commit", "-q", "--no-edit", check=True)
         print("已合入 main 的新提交")
 
+    holds = merge_hold.load_holds("origin/dev")           # 名单跟 dev 走（撤销＝在 dev 删掉这条）；缺 why／by／until 的条目直接报错、不合
+    if holds:
+        held_files = merge_hold.apply_hold(holds, "origin/main")
+        print(f"ⓘ 暂缓册 {len(holds)} 条：{len(held_files)} 个文件保持 main 版，本班不合：" + "；".join(
+            f"{h['ws']} 册{','.join(h['vols'])}（{h['why']}｜{h['by']}｜撤：{h['until']}）" for h in holds))
+
     sh(PY, "scripts/book-text/build_texts_index.py", "--root", ".", check=True)
     if sh("git", "status", "--porcelain", "--", "index/texts").stdout.strip():
         sh("git", "add", "-A", "index/texts", check=True)
@@ -206,7 +215,9 @@ def main() -> int:
 
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()
     body = (f"每日 dev→main 合并（{today}，`scripts/daily_merge.py`）。\n\n提交：\n```\n{log[:6000]}\n```\n\n"
-            f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}")
+            f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}"
+            + ("\n**暂缓册（本班保持 main 版，不合；撤销＝删 scripts/merge_hold.json 里的条目）：**\n" + "\n".join(
+                f"- {h['ws']} 册 {','.join(h['vols'])}：{h['why']}；{h['by']} 加；撤销条件：{h['until']}" for h in holds) + "\n" if holds else ""))
     prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{branch}")
     if prs:
         n = prs[0]["number"]
@@ -257,10 +268,9 @@ def main() -> int:
         sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/dev:refs/remotes/origin/dev")
         sh("git", "checkout", "-q", "-B", "dev", "origin/dev", check=True)
         if sh("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
-            r = sh("git", "merge", "-q", "--no-edit", "origin/main", "-m", "每日合并：把 main 合回 dev")
-            if r.returncode:
-                sh("git", "merge", "--abort")
-                print("⚠ 把 main 合回 dev 冲突，没合；下一班开头会再合，冲突文件请书项目看：" + (r.stdout + r.stderr)[-300:])
+            # 暂缓册：dev 上的新内容原样保留（merge_hold.merge_back）；没有暂缓册就是原来的普通合并
+            if not merge_hold.merge_back(holds, "origin/main"):             # holds＝上面同一班开头读的那份，不重读
+                print("⚠ 把 main 合回 dev 冲突，没合；下一班开头会再合，冲突文件请书项目看")
                 break
         if sh("git", "push", "-q", "origin", "dev").returncode == 0:
             print("已把 main 合回 dev")

@@ -7,7 +7,7 @@
 做法（scripts/daily_merge.py 调用）：
   1. 钉住提交、合入 main 的新提交之后：``apply_hold``——暂缓册的所有文件（``<册>.*``、lineage／fig 下同册的文件）改回 main 版（main 没有的删掉）；
      ``default/index.json`` 里暂缓册的章节条目也换成 main 的（别的册照 dev），然后提交「每日合并：暂缓册保持 main 版」。
-  （已知缺口：index.json 顶层字段、书根 manifest.json 不在暂缓范围内；以后别的册要用再补。）
+  （12-27 起书根 manifest.json 各版本的 chapters_total 也改回 main 的；index.json 顶层其他字段仍不在暂缓范围内。）
   2. 合并进 main 后把 main 合回 dev：``merge_back``——先照常合，暂缓册的文件和 index.json 一律取 dev 现有的，不让「改回」提交盖掉 dev 上的新内容；
      撤了名单之后，下一班 dev 与 main 就只差这些册的新内容，干净合入。
 """
@@ -101,6 +101,28 @@ def _patch_index(ws: str, vols: list[str], main_ref: str) -> bool:
     return changed
 
 
+def _patch_manifest(ws: str, main_ref: str) -> bool:
+    """书根 manifest.json：各版本的 chapters_total 改回 main 的（暂缓册没合进去，章数不能先涨）。main 没有这本书／这个版本就不动。返回有没有改。"""
+    path = f"{_book_dir(ws).rsplit('/', 1)[0]}/manifest.json"
+    r = sh("git", "show", f"{main_ref}:{path}")
+    if r.returncode:
+        return False
+    main = json.loads(r.stdout)
+    cur = json.load(open(os.path.join(ROOT, path), encoding="utf-8"))
+    mv = {v.get("key"): v for v in main.get("versions", [])}
+    changed = False
+    for v in cur.get("versions", []):
+        m = mv.get(v.get("key"))
+        if m is not None and "chapters_total" in m and v.get("chapters_total") != m["chapters_total"]:
+            v["chapters_total"] = m["chapters_total"]
+            changed = True
+    if changed:
+        with open(os.path.join(ROOT, path), "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    return changed
+
+
 def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
     """在工作区（已切到钉住的提交并合入 main）把暂缓册改回 main 版并提交。返回改动的路径。"""
     if not holds:
@@ -121,6 +143,10 @@ def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
         if _patch_index(h["ws"], h["vols"], main_ref):
             done.append(f"{_book_dir(h['ws'])}/index.json")
             sh("git", "add", f"{_book_dir(h['ws'])}/index.json", check=True)
+        if _patch_manifest(h["ws"], main_ref):
+            _mf = f"{_book_dir(h['ws']).rsplit('/', 1)[0]}/manifest.json"
+            done.append(_mf)
+            sh("git", "add", _mf, check=True)
     if sh("git", "status", "--porcelain", "--untracked-files=no").stdout.strip():
         why = "；".join(f"{h['ws']} 册{','.join(h['vols'])}（{h['why']}；{h['by']}；撤：{h['until']}）" for h in holds)
         sh("git", "commit", "-q", "-a", "-m", f"每日合并：暂缓册保持 main 版：{why}", check=True)
@@ -148,7 +174,7 @@ def merge_back(holds: list[dict], main_ref: str = "origin/main") -> bool:
         if r.returncode:
             sh("git", "merge", "--abort")
         return r.returncode == 0
-    paths = held_paths(["HEAD", main_ref], holds) + [f"{_book_dir(h['ws'])}/index.json" for h in holds]
+    paths = held_paths(["HEAD", main_ref], holds) + [f"{_book_dir(h['ws'])}/index.json" for h in holds] + [f"{_book_dir(h['ws']).rsplit('/', 1)[0]}/manifest.json" for h in holds]
     sh("git", "merge", "-q", "--no-commit", "--no-ff", main_ref)
     for p in paths:
         if sh("git", "cat-file", "-e", f"HEAD:{p}").returncode == 0:

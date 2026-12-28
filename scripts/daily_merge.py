@@ -33,6 +33,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_publish_hold  # noqa: E402  发布暂缓表 publish-hold.json 的检查／合并时删无文件行
 import merge_hold  # noqa: E402  暂缓册（scripts/merge_hold.json），见该模块说明
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -201,6 +202,14 @@ def main() -> int:
         held_files = merge_hold.apply_hold(holds, "origin/main")
         print(f"ⓘ 暂缓册 {len(holds)} 条：{len(held_files)} 个文件保持 main 版，本班不合：" + "；".join(
             f"{h['ws']} 册{','.join(h['vols'])}（{h['why']}｜{h['by']}｜撤：{h['until']}）" for h in holds))
+
+    # publish-hold.json：被 merge_hold 挡在 main 外的册没有文件，发布时 apply-hold 会因「main 和钉住提交里都没有这一册」退出，全站停发
+    # （12-28 data.yml 全量因汉书 26 等失败）。套完暂缓后删掉这类行；已在 main／本班放行的册行不动。
+    _pruned = check_publish_hold.prune_for_merge(".")
+    if _pruned:
+        sh("git", "add", "publish-hold.json", check=True)
+        sh("git", "commit", "-q", "-m", "每日合并：publish-hold 删去 main 没有的册行：" + "，".join(f"{b}/{v}" for b, v in _pruned), check=True)
+        print(f"ⓘ publish-hold 删去 {len(_pruned)} 行（册不在这棵树里）：" + "，".join(f"{b}/{v}" for b, v in _pruned))
 
     sh(PY, "scripts/book-text/build_texts_index.py", "--root", ".", check=True)
     if sh("git", "status", "--porcelain", "--", "index/texts").stdout.strip():

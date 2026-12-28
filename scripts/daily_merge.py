@@ -211,6 +211,11 @@ def main() -> int:
     chk = sh(PY, "scripts/local_check.py", "--all")
     ok = chk.returncode == 0
     print(chk.stdout.strip())
+    fl = sh(PY, "scripts/check_first_launch.py", "--base", "origin/main")      # 首次进 main 的册要有用户原话出处（GM2 12-28 总管令）；套完暂缓之后查
+    print(fl.stdout.strip())
+    if fl.returncode != 0:
+        ok = False
+        chk.stdout = (chk.stdout or "") + "\n" + fl.stdout
     sh("git", "push", "-q", "-f", "origin", f"HEAD:refs/heads/{branch}", check=True)
 
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()

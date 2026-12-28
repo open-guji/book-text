@@ -196,7 +196,7 @@ def main() -> int:
             sh("git", "commit", "-q", "--no-edit", check=True)
         print("已合入 main 的新提交")
 
-    holds = merge_hold.load_holds("origin/dev")           # 名单跟 dev 走（撤销＝在 dev 删掉这条）；缺 why／by／until 的条目直接报错、不合
+    holds = merge_hold.load_holds_union(pin)       # 钉住的提交里的名单 ∪ dev 现头的名单：撤销要进 pin 才生效，新加立刻生效（12-28 GM2）；缺 why／by／until 的条目直接报错、不合
     if holds:
         held_files = merge_hold.apply_hold(holds, "origin/main")
         print(f"ⓘ 暂缓册 {len(holds)} 条：{len(held_files)} 个文件保持 main 版，本班不合：" + "；".join(

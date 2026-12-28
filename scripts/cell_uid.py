@@ -23,10 +23,13 @@ from __future__ import annotations
 CHAR_V06 = "https://open-guji.org/schema/char/v0.6.json"
 CHAR_V07 = "https://open-guji.org/schema/char/v0.7.json"   # 有两字母子列（夹注里再夹双行小注，6ba）的章；也带 u
 CHAR_V08 = "https://open-guji.org/schema/char/v0.8.json"   # 有叠格后缀（.1/.2，圈十五）的章；也带 u
+CHAR_V09 = "https://open-guji.org/schema/char/v0.9.json"   # 有表格（kind: table 短行，guji-format 12）的章；叠格照样可用
 PUNCT_V04 = "https://open-guji.org/schema/punct/v0.4.json"
+PUNCT_V05 = "https://open-guji.org/schema/punct/v0.5.json"   # 有制表符（kind: tab）的章
 ENTITY_V04 = "https://open-guji.org/schema/entity/v0.4.json"
 NORM_V03 = "https://open-guji.org/schema/norm/v0.3.json"
 LAYER_SCHEMA = {"punct": PUNCT_V04, "entity": ENTITY_V04, "norm": NORM_V03}
+LAYER_SCHEMAS_OK = {"punct": (PUNCT_V04, PUNCT_V05), "entity": (ENTITY_V04,), "norm": (NORM_V03,)}
 LAYER_KEY = {"punct": "punctuations", "entity": "entities", "norm": "items"}
 
 
@@ -94,8 +97,8 @@ def u_problems(char):
     elif not _is_uint(umax, 0):
         out.append((f"u_max={umax!r} 不是 ≥0 的整数", "u_max:type"))
         umax = None
-    if char.get("$schema") not in (CHAR_V06, CHAR_V07, CHAR_V08):
-        out.append((f"用了 u，$schema 应为 {CHAR_V06}（有两字母子列的章 {CHAR_V07}，有叠格的章 {CHAR_V08}），现为 {char.get('$schema')!r}", "schema"))
+    if char.get("$schema") not in (CHAR_V06, CHAR_V07, CHAR_V08, CHAR_V09):
+        out.append((f"用了 u，$schema 应为 {CHAR_V06}（有两字母子列的章 {CHAR_V07}，有叠格的章 {CHAR_V08}，有表格的章 {CHAR_V09}），现为 {char.get('$schema')!r}", "schema"))
     ret = char.get("u_retired")
     rmap = {}
     if ret is not None:
@@ -220,7 +223,7 @@ def layer_u_problems(char, line, data):
             out.append((f"{'标点' if line == 'punct' else '异体'} #{i} 格位 {a} 没写 u{hint}（char 已上 u）", f"{line[0]}{i}:nou"))
     if used:
         sk = "schema" if (line == "norm" and "schema" in (data or {}) and "$schema" not in data) else "$schema"
-        if (data or {}).get(sk) != LAYER_SCHEMA[line]:
+        if (data or {}).get(sk) not in LAYER_SCHEMAS_OK[line]:
             out.append((f"用了 u，$schema 应为 {LAYER_SCHEMA[line]}，现为 {(data or {}).get(sk)!r}", "schema"))
     return out
 
@@ -371,7 +374,7 @@ def set_top(char, umax, retired=None):
         char["u_max"] = umax
         if retired:
             char["u_retired"] = retired
-    char["$schema"] = char.get("$schema") if char.get("$schema") in (CHAR_V07, CHAR_V08) else CHAR_V06
+    char["$schema"] = char.get("$schema") if char.get("$schema") in (CHAR_V07, CHAR_V08, CHAR_V09) else CHAR_V06
 
 
 def number_char(char, amap=None, umax=None, retired=None):
@@ -441,7 +444,7 @@ def number_layer(char, line, data):
             data.clear()
             data["$schema"] = NORM_V03
             data.update(items)
-        else:
+        elif data.get("$schema") not in LAYER_SCHEMAS_OK[line]:
             data["$schema"] = LAYER_SCHEMA[line]
     return added, miss
 
@@ -539,7 +542,7 @@ def finalize(char, line, data):
             data.clear()
             data["$schema"] = NORM_V03
             data.update(items)
-        else:
+        elif data.get("$schema") not in LAYER_SCHEMAS_OK[line]:
             data["$schema"] = LAYER_SCHEMA[line]
     return bad
 

@@ -143,7 +143,7 @@ def effective_source(entry, doc=None):
 
 def is_layer_v03(obj):
     sch = obj.get("$schema", "") if isinstance(obj, dict) else ""
-    return any(sch.endswith(f"/{k}/{v}.json") for k in ("punct", "entity") for v in ("v0.3", "v0.4"))  # v0.4＝v0.3＋u，同一写法
+    return any(sch.endswith(f"/{k}/{v}.json") for k in ("punct", "entity") for v in ("v0.3", "v0.4", "v0.5"))  # v0.4＝v0.3＋u，v0.5＝v0.4＋制表符，同一写法
 
 
 def dump_json(path, obj):
@@ -453,8 +453,9 @@ def char_edits_problems(char, edits, stem=None, book_id=None, layers=None):
 
 PUNCT_V02 = "https://open-guji.org/schema/punct/v0.2.json"
 PUNCT_V03 = "https://open-guji.org/schema/punct/v0.3.json"   # 11-23 格式瘦身；标题符同样可用
-PUNCT_V02_UP = (PUNCT_V02, PUNCT_V03, "https://open-guji.org/schema/punct/v0.4.json")   # v0.4：条目挂 u（2026-11-24）
-PUNCT_KINDS = ("point", "break", "heading")
+PUNCT_V02_UP = (PUNCT_V02, PUNCT_V03, "https://open-guji.org/schema/punct/v0.4.json",
+                "https://open-guji.org/schema/punct/v0.5.json")   # v0.4：条目挂 u（2026-11-24）；v0.5：表格制表符
+PUNCT_KINDS = ("point", "break", "heading", "tab")   # tab：表格里的制表符（guji-format 12 §五），与格内空行的核对在 F-OV-22
 _HEADING_MARK = re.compile(r"^#{1,6}$")
 # 书目条：「[前缀]《书名》N卷…」，卷数起是著录信息（卷数、版本来源），目录只留书名
 _BOOK_ENTRY = re.compile(r"^([^《》]*)《([^《》]+)》\s*(?:[〇零一二三四五六七八九十百千]+|不分|無|无)卷")
@@ -534,13 +535,15 @@ def heading_problems(char, punct):
     for i, p in enumerate(puncts):
         k, ps = _pkind(p), _ppos(p)
         if k not in PUNCT_KINDS:
-            probs.append((f"标点 #{i} kind={k!r} 不认识（只许 point／break／heading）", f"kind:{i}"))
+            probs.append((f"标点 #{i} kind={k!r} 不认识（只许 point／break／heading／tab）", f"kind:{i}"))
             continue
         if ps not in ("before", "after"):
             probs.append((f"标点 #{i} pos={ps!r} 不认识（只许 before／after）", f"pos:{i}"))
             continue
         if k != "heading" and ("label" in p or "toc" in p):
             probs.append((f"标点 #{i} label／toc 只能出现在标题符上", f"label:{i}"))
+        if (k == "tab") != ("\t" in (p.get("mark") or "")) or (k == "tab" and p["mark"].strip("\t")):
+            probs.append((f"标点 #{i} 制表符写 kind: tab、mark 只含 \\t，别的标点不许有 \\t", f"tab:{i}"))
         if k == "break":
             if p.get("mark") != "\n\n":
                 probs.append((f"分段符 #{i} mark 应为 \"\\n\\n\"", f"brkmark:{i}"))

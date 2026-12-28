@@ -18,7 +18,9 @@ import re
 import cell_uid as CU
 
 CHAR_V08 = "https://open-guji.org/schema/char/v0.8.json"
+CHAR_V09 = "https://open-guji.org/schema/char/v0.9.json"   # 有表格的章，叠格照样可用
 CORD_V04 = "https://open-guji.org/schema/cord/v0.4.json"
+CORD_V05 = "https://open-guji.org/schema/cord/v0.5.json"
 ANN_V01 = "https://open-guji.org/schema/annotation/v0.1.json"
 
 # 格位 key：页:列:格[子列][.叠格]（02 §二）
@@ -98,7 +100,7 @@ def stack_problems(char):
         idx = [i for i, _, _ in stacked]
         if idx != list(range(idx[0], idx[0] + len(idx))):
             out.append((f"格 {base} 的叠格在读序里不相邻（中间夹了别的格）", f"gap:{base}"))
-    if has_stack and char.get("$schema") != CHAR_V08:
+    if has_stack and char.get("$schema") not in (CHAR_V08, CHAR_V09):
         out.append((f"用了叠格后缀，$schema 应为 {CHAR_V08}，现为 {char.get('$schema')!r}", "schema"))
     return out
 
@@ -118,7 +120,7 @@ def stack_cord_problems(char, cord):
                 boxes[c["a"]] = c.get("box")
                 if "." in c["a"]:
                     cord_has = True
-    if (stacked or cord_has) and (cord or {}).get("$schema") != CORD_V04:
+    if (stacked or cord_has) and (cord or {}).get("$schema") not in (CORD_V04, CORD_V05):
         out.append((f"cord 里有叠格，$schema 应为 {CORD_V04}，现为 {(cord or {}).get('$schema')!r}", "cord_schema"))
     for base, members in stacked.items():
         prev = None

@@ -8,6 +8,7 @@
 只查已有 punct.json 的册（还没做标点的册不算漏）：
   失败  连续 120 字以上（□ ■ 不计）没有任何标点、标题符或断行
   告警  连续 45～119 字没有标点（多是官衔、目录、缺字页，看一眼即可）
+  表格  单元格就是断句的边界，一格算一块；一格里连续 120 字没有标点只告警（注文断句另做）
   告警  连续 900 字以上没有一个专名，而照该册其余部分的密度本该有 30 个以上
 退出码 1 = 有失败项。
 
@@ -22,6 +23,8 @@ import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+import table_check
 
 ROOT = Path(__file__).resolve().parent.parent
 FAIL, WARN = 120, 45
@@ -56,7 +59,8 @@ def check_volume(stem):
     fails, warns = [], []
     if not (char.exists() and punct.exists()):
         return fails, warns
-    cells = [(p["page"], c) for p in json.loads(char.read_text(encoding="utf8"))["pages"]
+    char = json.loads(char.read_text(encoding="utf8"))
+    cells = [(p["page"], c) for p in char["pages"]
              for col in p["columns"] for c in col["cells"]]
     at = {}
     for i, (_, c) in enumerate(cells):
@@ -64,6 +68,7 @@ def check_volume(stem):
         if "u" in c:
             at[c["u"]] = i
     name = "/".join(Path(stem).parts[-3:])
+    grid = table_check.cell_of(char)
 
     def pos(u, anchor):
         return at.get(u, at.get(anchor)) if u is not None else at.get(anchor)
@@ -84,11 +89,13 @@ def check_volume(stem):
         if left:
             warns.append(f"{name} 待补标点 {len(left)} 页未补：{left}（scripts/punct_pending.tsv）")
         marks = marks | pend_idx          # 清单页的格当作已标，不触发连续无标点
+    # 单元格的边界：换格处前一字当作已标，免得整张表连成一段「没标点」
+    marks = marks | {i for i in range(len(cells) - 1) if grid.get(cells[i][1]["a"]) != grid.get(cells[i + 1][1]["a"])}
     for s, e in runs(len(cells), marks):
         n = sum(c["c"] not in "□■" for _, c in cells[s:e])
         if n >= WARN:
             head = "".join(c["c"] for _, c in cells[s:s + 12])
-            (fails if n >= FAIL else warns).append(f"{name} 第 {cells[s][0]}–{cells[e - 1][0]} 页连续 {n} 字没有标点，从「{head}」起")
+            (fails if n >= FAIL and cells[s][1]["a"] not in grid else warns).append(f"{name} 第 {cells[s][0]}–{cells[e - 1][0]} 页连续 {n} 字没有标点，从「{head}」起")
 
     if entity.exists():
         ents = json.loads(entity.read_text(encoding="utf8"))["entities"]

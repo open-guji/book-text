@@ -50,7 +50,7 @@ def changed_entries(base):
 
 #: 改了这些「规则文件」，所有书的格式校验结果都可能变（例：往 codepoints.json 加归一键而书文还没改，
 #: 12-24 刋→刊 只加了键，提交时 local_check 只看改动条目＝全绿，每日合并 --all 才整班判红、挡住合并）。
-RULE_FILES = ("scripts/codepoints.json", "scripts/validate_text_format.py", "scripts/annotation_check.py")
+RULE_FILES = ("scripts/codepoints.json", "scripts/validate_text_format.py", "scripts/annotation_check.py", "scripts/table_check.py")
 
 
 def rules_changed(base):

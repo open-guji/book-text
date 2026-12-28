@@ -66,6 +66,7 @@ from zi_convert import classify as _zi_classify  # noqa: E402 — 复用 T26 组
 import original_version as OV  # noqa: E402 — original 三线版本号（T67 #400），见 F-OV-*
 import cell_uid as CU  # noqa: E402 — 字格永久编号 u（F-OV-18）
 import annotation_check as AC  # noqa: E402 — 叠格 .n（F-OV-20）、标注层（F-OV-21）
+import table_check as TC  # noqa: E402 — 表格（F-OV-22）
 
 sys.stdout.reconfigure(encoding="utf-8") if hasattr(sys.stdout, "reconfigure") else None
 
@@ -287,6 +288,7 @@ CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
 CHAR_SCHEMA_URL_V08 = "https://open-guji.org/schema/char/v0.8.json"   # 有叠格后缀 .1/.2（圈十五）的章
 CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"   # 有两字母子列（夹注里再夹双行小注，guji-format 02 §二）
 CORD_SCHEMA_URL_V03 = "https://open-guji.org/schema/cord/v0.3.json"
+CORD_SCHEMA_URL_V04 = "https://open-guji.org/schema/cord/v0.4.json"
 FIG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 FIG_MIME_EXT = {"image/png": ".png", "image/webp": ".webp", "image/svg+xml": ".svg"}
 FIG_MAX_BYTES = 1024 * 1024
@@ -481,7 +483,7 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
     cells, cols, out = char_fig_refs(char)
     used = set(cells) | set(cols)
     if used and char.get("$schema") not in (CHAR_SCHEMA_URL_V03, CHAR_SCHEMA_URL_V04, CHAR_SCHEMA_URL_V05,
-                                                CHAR_SCHEMA_URL_V06, CHAR_SCHEMA_URL_V07, CHAR_SCHEMA_URL_V08):
+                                                CHAR_SCHEMA_URL_V06, CHAR_SCHEMA_URL_V07, CHAR_SCHEMA_URL_V08, TC.CHAR_V09):
         out.append((f"char 用了图片格／图列，$schema 应为 {CHAR_SCHEMA_URL_V03!r} 或更高，现为 {char.get('$schema')!r}", "char_schema"))
     if fd is None:
         if used:
@@ -505,7 +507,7 @@ def fig_problems(fd, char, cord=None, norm=None, vdir=None, stem=None):
             for m in pg.get("marks") or []:
                 if isinstance(m, dict) and m.get("kind") == "figure":
                     cord_marks[m.get("fig")].append((pg.get("page"), m))
-        if cord_marks and cord.get("$schema") not in (CORD_SCHEMA_URL_V02, CORD_SCHEMA_URL_V03):
+        if cord_marks and cord.get("$schema") not in (CORD_SCHEMA_URL_V02, CORD_SCHEMA_URL_V03, CORD_SCHEMA_URL_V04, TC.CORD_V05):
             out.append((f"cord 用了 marks.figure，$schema 应为 {CORD_SCHEMA_URL_V02!r}", "cord_schema"))
     seen = set()
     for i, f in enumerate(figs):
@@ -1168,6 +1170,9 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
     #         F-OV-21s（SOFT）：circle 框了超过一个格号，多半是误检，只报告。
     r_ov21 = rule("F-OV-21", "HARD")
     r_ov21s = rule("F-OV-21s", "SOFT")
+    # F-OV-22 表格（guji-format 12，char v0.9／cord v0.5／punct v0.5，2026-12-28）：短行与块对得上、整表接得起来、单元格框一格一个、
+    #         制表符与格内空行一致；表 id 在本版本各册里不重。
+    r_ov22 = rule("F-OV-22", "HARD")
     _codepoints = load_codepoints()
     _known_reasons = pending_reasons()
     r_ov02s = rule("F-OV-02s", "SOFT")
@@ -1183,6 +1188,7 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
         d, err = jload(f)
         if err or not isinstance(d, dict):
             continue  # 解析失败 F-FT-01 已报
+        table_ids = {}
         for ci, ch in enumerate(d.get("chapters") or []):
             if not isinstance(ch, dict):
                 continue
@@ -1324,6 +1330,17 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 if not kerr2 and isinstance(kd2, dict):
                     for msg, sub in AC.stack_cord_problems(char, kd2):
                         add(r_ov20, os.path.join(od, ch["cord_file"]), f"{os.path.join(od, ch['cord_file'])}: 册 {stem} {msg}", sub=f"{stem}:cord:{sub}")
+            r_ov22["n_scanned"] += 1
+            side = {}
+            for k in ("cord", "punct") if TC.has_table(char) else ():     # 没有表格的册不多读一遍文件；多余的制表符在下面标点线里查
+                p = os.path.join(od, ch.get(f"{k}_file") or "")
+                side[k] = jload(p)[0] if ch.get(f"{k}_file") and os.path.isfile(p) else None
+            for msg, sub in TC.table_problems(char, side.get("cord"), side.get("punct")):
+                add(r_ov22, char_path, f"{char_path}: 册 {stem} {msg}", sub=f"{stem}:{sub}")
+            for tb in char.get("tables") or []:
+                if tb.get("id") in table_ids:
+                    add(r_ov22, char_path, f"{char_path}: 册 {stem} 表 id {tb.get('id')!r} 与册 {table_ids[tb['id']]} 重（全书唯一）", sub=f"{stem}:id:{tb.get('id')}")
+                table_ids.setdefault(tb.get("id"), stem)
             ann_name = ch.get("annotation_file")
             if ann_name and os.path.isfile(os.path.join(od, ann_name)):
                 apath = os.path.join(od, ann_name)
@@ -1374,6 +1391,9 @@ def check(root: str, scan_root: str = None, fetch_assets: bool = False):
                 for msg, sub in legacy_layer_problems(cd, line):
                     add(r_ov17, cf, f"{cf}: {msg}", sub=sub)
                 if line == "punct":
+                    if not TC.has_table(char):
+                        for msg, sub in TC.table_problems(char, None, cd):
+                            add(r_ov22, cf, f"{cf}: {msg}", sub=sub)
                     for msg, sub in OV.heading_problems(char, cd):
                         add(r_ov12, cf, f"{cf}: {msg}", sub=sub)
                     # 每册 punct 至少一个标题符（2026-12-17 用户定；史记 42 册曾整本没有标题符与分段符，校验没拦住）

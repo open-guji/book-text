@@ -494,6 +494,7 @@ def _render_tokens(char, break_after, alts=None, info=None):
     groups = info.setdefault("groups", []) if info is not None else None
     blocks = info.setdefault("blocks", []) if info is not None else None
     idx = 0
+    in_cell = None
     for page in char.get("pages") or []:
         first = True
         for column in page.get("columns") or []:
@@ -508,6 +509,10 @@ def _render_tokens(char, break_after, alts=None, info=None):
                 continue
             if _is_blank_column(column):
                 continue
+            unit = (page["page"], column["tab"], *column["pos"][:2]) if column.get("kind") == "table" else None
+            if unit != in_cell and idx:
+                toks.append(("\n\n", ""))                # 表格：一个单元格一段（整表排成 :::table 另做）
+            in_cell = unit
             if first:
                 toks.append((f"<!-- p{page['page']} -->", ""))
                 first = False
@@ -773,7 +778,7 @@ def render_rich(char, punct=None, entity=None, fig=None, annotation=None, stats=
         flush_marks(head["mark"] + " " if head else None)
         for p in here:
             if p["pos"] == "before" and p.get("kind") != "heading":
-                out.append(p["mark"])
+                out.append("　" if p.get("kind") == "tab" else p["mark"])
         opens = []        # (-结束, 外层优先级, 开头串, 结束, 收尾串)：终点靠后的在外；同终点标注在专名外面，标注间 type、kind 字典序靠前的在外
         for a in ann_starts.get(pi, ()):
             opens.append((-a["t"], (0, str(a["e"].get("type")), str(a["e"].get("kind")), str(a["e"].get("id"))), ":ann[", a["t"], "]" + a["attrs"]))
@@ -801,7 +806,7 @@ def render_rich(char, punct=None, entity=None, fig=None, annotation=None, stats=
                 stack.remove(w)
         for p in punct_map.get(pi, ()):
             if p["pos"] == "after":
-                (pending_breaks if p["kind"] == "break" else out).append(p["mark"])
+                (pending_breaks if p["kind"] == "break" else out).append("　" if p["kind"] == "tab" else p["mark"])
         pi += 1
     flush_marks()
     return "".join(out) + "\n"

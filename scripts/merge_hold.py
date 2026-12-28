@@ -48,6 +48,23 @@ def load_holds(ref: str | None = None) -> list[dict]:
                 raise ValueError(f"{HOLD_FILE} 条目缺 {k}：{h}（暂缓必须写清原因、谁加的、什么条件撤）")
     return holds
 
+def load_holds_union(pin: str, head: str = "origin/dev") -> list[dict]:
+    """本班要用的暂缓名单＝钉住的提交里的名单 ∪ dev 现头的名单（按 ws 合并 vols）。
+
+    只读 dev 现头时，钉住之后才推上去的「撤暂缓」会让这一班提前放行（12-28 04:34Z 汉书 06、43：pin 930bece73b 之后
+    WYG 删了两行，合并却读现头）；只读 pin 时，钉住之后才加的暂缓又拦不住。取并集：撤销要进 pin 才生效，新加暂缓立刻生效。
+    """
+    merged: dict[str, dict] = {}
+    for ref in dict.fromkeys([pin, head]):          # 同一提交只读一次
+        for h in load_holds(ref):
+            cur = merged.get(h["ws"])
+            if cur is None:
+                merged[h["ws"]] = {**h, "vols": list(h["vols"])}
+            else:
+                cur["vols"] = sorted(set(cur["vols"]) | set(h["vols"]))
+    return list(merged.values())
+
+
 
 def _book_dir(ws: str) -> str:
     return f"Book/{ws[-3]}/{ws[-2]}/{ws[-1]}/{ws}/default"

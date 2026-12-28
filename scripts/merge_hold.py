@@ -119,7 +119,10 @@ def _patch_index(ws: str, vols: list[str], main_ref: str) -> bool:
 
 
 def _patch_manifest(ws: str, main_ref: str) -> bool:
-    """书根 manifest.json：各版本的 chapters_total 改回 main 的（暂缓册没合进去，章数不能先涨）。main 没有这本书／这个版本就不动。返回有没有改。"""
+    """书根 manifest.json：default 版本的 chapters_total 改成（套完暂缓之后的）default/index.json 的章数；其余版本改回 main 的。
+    只拿 main 的值会在「这本书既有暂缓册、又有这班真放开的新册」时把章数压回 main 的，与 index 条数对不上（12-28 汉书 06、43 放开
+    那一班校验报 manifest 33／index 35）；所以 default 以现 index 为准（它刚被 _patch_index 套过暂缓册）。
+    main 没有这本书／这个版本就不动。"""
     path = f"{_book_dir(ws).rsplit('/', 1)[0]}/manifest.json"
     r = sh("git", "show", f"{main_ref}:{path}")
     if r.returncode:
@@ -127,11 +130,18 @@ def _patch_manifest(ws: str, main_ref: str) -> bool:
     main = json.loads(r.stdout)
     cur = json.load(open(os.path.join(ROOT, path), encoding="utf-8"))
     mv = {v.get("key"): v for v in main.get("versions", [])}
+    try:
+        n_idx = len((json.load(open(os.path.join(ROOT, _book_dir(ws), "index.json"), encoding="utf-8")) or {}).get("chapters") or [])
+    except (OSError, ValueError):
+        n_idx = None
     changed = False
     for v in cur.get("versions", []):
         m = mv.get(v.get("key"))
-        if m is not None and "chapters_total" in m and v.get("chapters_total") != m["chapters_total"]:
-            v["chapters_total"] = m["chapters_total"]
+        if m is None or "chapters_total" not in m:
+            continue
+        want = n_idx if (v.get("key") == "default" and n_idx is not None) else m["chapters_total"]
+        if v.get("chapters_total") != want:
+            v["chapters_total"] = want
             changed = True
     if changed:
         with open(os.path.join(ROOT, path), "w", encoding="utf-8") as f:

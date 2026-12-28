@@ -54,3 +54,14 @@ def test_manifest_follows_patched_index(tmp_path, monkeypatch):
     assert d["default"] == len(idx["chapters"]) == 4      # 不是 main 的 3，也不是 dev 的 5
     assert d["wikisource"] == 9
     assert not os.path.exists(f"{r}/{BD}/07.char.json")
+
+
+def test_hold_before_book_exists(tmp_path, monkeypatch):
+    """先挂暂缓、书还没入库：apply_hold 不报错也不改任何东西。"""
+    r = str(tmp_path)
+    monkeypatch.setattr(M, "ROOT", r)
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "t@t"); _git(r, "config", "user.name", "t")
+    _w(r, "README", "x")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "base")
+    assert M.apply_hold([{"ws": "wsNEW0001", "vols": ["01", "02"], "why": "t", "by": "t", "until": "t"}], "main") == []

@@ -92,6 +92,8 @@ def held_paths(refs: list[str], holds: list[dict]) -> list[str]:
 def _patch_index(ws: str, vols: list[str], main_ref: str) -> bool:
     """default/index.json：暂缓册的章节条目换成 main 的；main 没有的章节条目删掉；别的册不动。返回有没有改。"""
     path = f"{_book_dir(ws)}/index.json"
+    if not os.path.exists(os.path.join(ROOT, path)):       # 先挂暂缓、书还没入库（12-28 宋书 988g14m9dw）：没有 index 可套，不算错
+        return False
     cur = json.load(open(os.path.join(ROOT, path), encoding="utf-8"))
     r = sh("git", "show", f"{main_ref}:{path}")
     main = json.loads(r.stdout) if r.returncode == 0 else {"chapters": []}
@@ -124,6 +126,8 @@ def _patch_manifest(ws: str, main_ref: str) -> bool:
     那一班校验报 manifest 33／index 35）；所以 default 以现 index 为准（它刚被 _patch_index 套过暂缓册）。
     main 没有这本书／这个版本就不动。"""
     path = f"{_book_dir(ws).rsplit('/', 1)[0]}/manifest.json"
+    if not os.path.exists(os.path.join(ROOT, path)):
+        return False
     r = sh("git", "show", f"{main_ref}:{path}")
     if r.returncode:
         return False
@@ -182,7 +186,10 @@ def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
     if diff:
         raise RuntimeError(f"暂缓册文件改回 main 版后仍与 main 有差异，停：{diff[:5]}")
     for h in holds:
-        cur = json.load(open(os.path.join(ROOT, f"{_book_dir(h['ws'])}/index.json"), encoding="utf-8"))
+        _ip = os.path.join(ROOT, f"{_book_dir(h['ws'])}/index.json")
+        if not os.path.exists(_ip):                       # 书还没入库：没有章节条目可核
+            continue
+        cur = json.load(open(_ip, encoding="utf-8"))
         r = sh("git", "show", f"{main_ref}:{_book_dir(h['ws'])}/index.json")
         main = json.loads(r.stdout) if r.returncode == 0 else {"chapters": []}
         mv = {str(c.get("file") or c.get("n")): c for c in main.get("chapters", [])}

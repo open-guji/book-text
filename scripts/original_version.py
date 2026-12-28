@@ -143,7 +143,7 @@ def effective_source(entry, doc=None):
 
 def is_layer_v03(obj):
     sch = obj.get("$schema", "") if isinstance(obj, dict) else ""
-    return any(sch.endswith(f"/{k}/{v}.json") for k in ("punct", "entity") for v in ("v0.3", "v0.4"))  # v0.4＝v0.3＋u，同一写法
+    return any(sch.endswith(f"/{k}/{v}.json") for k in ("punct", "entity") for v in ("v0.3", "v0.4", "v0.5"))  # v0.4＝v0.3＋u，v0.5＝v0.4＋制表符，同一写法
 
 
 def dump_json(path, obj):

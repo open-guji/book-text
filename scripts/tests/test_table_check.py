@@ -123,3 +123,9 @@ def test_rich_one_paragraph_per_cell():
     char, _cord, punct = build(GRID, (2, 3), extra=["三代"])
     assert OC.render_rich(char, punct) == "<!-- p5 -->三代\n\n周公旦　初封\n\n太公尚　初封\n\n惡來\n\n伯禽\n"
     assert OC.render_lines(char) == "<!-- p5 -->\n三代\n周公旦\n初封\n太公尚\n初封\n惡來\n伯禽\n"
+
+
+def test_punct_v05_keeps_one_entry_per_line(tmp_path):
+    _char, _cord, punct = build(GRID, (2, 3))
+    OV.dump_json(str(tmp_path / "p.json"), punct)
+    assert len((tmp_path / "p.json").read_text(encoding="utf8").splitlines()) == 5 + len(punct["punctuations"])

@@ -61,3 +61,36 @@ def test_pending_tier():
     # 整理本字或字形库首位在字组外：不管上下文多有把握，都只能看图
     assert {pending.tier({**r, "建议": k, **x}, of) for k in ("反对", "不定", "支持") for x in ({"机器首选": "博"}, {"整理本字": "博"})} == {6}
     assert pending.norm("\uef6e") == "揚"
+
+
+def test_parallel(tmp_path):
+    """别处同文：只列与现字不同的，本书自己不算，同一作品的别本单列；邻字错了靠单边上下文仍对得上。"""
+    texts = {"own/甲": "天地玄黃宇宙洪荒日月盈昊辰宿列張寒來暑往",
+             "a/default": "# 題\n天地玄黃宇宙洪荒日月盈昃辰宿列張寒來暑往", "b/default": "天地玄黃宇宙洪荒日月盈昃辰宿列張",
+             "c/default": "日月盈昊辰宿列張寒來"}
+    title = {"own/甲": ("甲書名", "original"), "a/default": ("乙書名", "wikisource"), "b/default": ("甲書名", "kanripo"), "c/default": ("丙書名", "wikisource")}
+    for d, t in texts.items():
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "1.md").write_text(t)
+    (tmp_path / "docs.tsv").write_text("".join(f"{tmp_path}/{d}\t{n}\tKR2a\t0\t{s}\t0\n" for d, (n, s) in title.items()))
+    (tmp_path / "fold.tsv").write_text("")
+    exe = tmp_path / "parallel"
+    subprocess.run(["g++", "-O1", "-std=c++20", "-pthread", str(SRC / "parallel.cpp"), "-o", str(exe)], check=True)
+    subprocess.run([exe, tmp_path / "docs.tsv", tmp_path / "fold.tsv", tmp_path / "own/甲", tmp_path / "o.tsv"], check=True)
+    rows = {(r[1], r[2]): r[3:] for r in (x.split("\t") for x in (tmp_path / "o.tsv").read_text().splitlines())}
+    assert rows == {("11", "昃"): ["1", "kanripo", "乙書名"], ("11", "昊"): ["1", "", "丙書名"]}
+
+
+def test_typo_tier():
+    pytest.importorskip("cv2")
+    sys.path.insert(0, str(SRC))
+    try:
+        from typos import tier
+    finally:
+        sys.path.remove(str(SRC))
+    row = {"现字": "昊", "分差": 5.0, "别书作疑字": 2, "别书同现字": 1, "别本作疑字": "", "别本同现字": "", "像现字": .8, "像疑字": .85}
+    assert tier(row) == "甲"
+    assert tier({**row, "像疑字": .77}) == "乙"  # 书影略偏现字
+    assert tier({**row, "现字": "已"}) == "乙"
+    assert tier({**row, "像疑字": .5}) == "" == tier({**row, "像疑字": ""}) == tier({**row, "分差": 1.0})
+    assert tier({**row, "别书作疑字": 0, "别书同现字": 0}) == "乙"  # 没有同文，靠上下文和书影

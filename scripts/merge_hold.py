@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import os
 import re
 import subprocess
@@ -129,9 +130,7 @@ def _patch_manifest(ws: str, main_ref: str) -> bool:
     if not os.path.exists(os.path.join(ROOT, path)):
         return False
     r = sh("git", "show", f"{main_ref}:{path}")
-    if r.returncode:
-        return False
-    main = json.loads(r.stdout)
+    main = json.loads(r.stdout) if r.returncode == 0 else {"versions": []}    # main 没有这本书（部分册放开的新书）：default 也要跟 index 条数走
     cur = json.load(open(os.path.join(ROOT, path), encoding="utf-8"))
     mv = {v.get("key"): v for v in main.get("versions", [])}
     try:
@@ -141,9 +140,12 @@ def _patch_manifest(ws: str, main_ref: str) -> bool:
     changed = False
     for v in cur.get("versions", []):
         m = mv.get(v.get("key"))
-        if m is None or "chapters_total" not in m:
+        if v.get("key") == "default" and n_idx is not None:
+            want = n_idx
+        elif m is None or "chapters_total" not in m:
             continue
-        want = n_idx if (v.get("key") == "default" and n_idx is not None) else m["chapters_total"]
+        else:
+            want = m["chapters_total"]
         if v.get("chapters_total") != want:
             v["chapters_total"] = want
             changed = True
@@ -154,12 +156,42 @@ def _patch_manifest(ws: str, main_ref: str) -> bool:
     return changed
 
 
+def _book_root(ws: str) -> str:
+    return _book_dir(ws).rsplit("/", 1)[0]
+
+
+def whole_book_held(h: dict, main_ref: str = "origin/main") -> bool:
+    """main 上这本书一个文件都没有（没出过），且 dev 上 default 的全部册都在暂缓里：整本书这班不该出现（12-28 宋书 PR743：
+    25 册全暂缓，条目文件却带进 main，章节数组空，整理本校验报「chapters 缺失或为空」）。"""
+    root = _book_root(h["ws"])
+    if sh("git", "ls-tree", "-r", "--name-only", main_ref, root + "/").stdout.strip():
+        return False
+    ip = os.path.join(ROOT, _book_dir(h["ws"]), "index.json")
+    if not os.path.exists(ip):
+        return False
+    try:
+        cur = json.load(open(ip, encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    keys = {str(c.get("file") or c.get("n")) for c in cur.get("chapters", [])}
+    return bool(keys) and keys <= set(h["vols"])
+
+
 def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
     """在工作区（已切到钉住的提交并合入 main）把暂缓册改回 main 版并提交。返回改动的路径。"""
     if not holds:
         return []
-    paths = held_paths(["HEAD", main_ref], holds)
+    # 整本暂缓且 main 没有：整本书目录一律不带（含 manifest／index／其他版本），总索引由之后重建，不会留空书
+    whole = [h for h in holds if whole_book_held(h, main_ref)]
     done = []
+    for h in whole:
+        root = _book_root(h["ws"])
+        gone = sh("git", "ls-files", root + "/").stdout.split("\n")
+        if sh("git", "rm", "-r", "-q", "-f", "--ignore-unmatch", root).returncode == 0:
+            done.append(root + "/")
+        shutil.rmtree(os.path.join(ROOT, root), ignore_errors=True)
+    holds_rest = [h for h in holds if h not in whole]
+    paths = held_paths(["HEAD", main_ref], holds_rest)
     for p in paths:
         in_main = sh("git", "cat-file", "-e", f"{main_ref}:{p}").returncode == 0
         in_head = os.path.exists(os.path.join(ROOT, p))
@@ -170,7 +202,7 @@ def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
         else:
             continue
         done.append(p)
-    for h in holds:
+    for h in holds_rest:
         if _patch_index(h["ws"], h["vols"], main_ref):
             done.append(f"{_book_dir(h['ws'])}/index.json")
             sh("git", "add", f"{_book_dir(h['ws'])}/index.json", check=True)
@@ -185,7 +217,7 @@ def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
     diff = sh("git", "diff", "--name-only", main_ref, "HEAD", "--", *paths).stdout.split() if paths else []
     if diff:
         raise RuntimeError(f"暂缓册文件改回 main 版后仍与 main 有差异，停：{diff[:5]}")
-    for h in holds:
+    for h in holds_rest:
         _ip = os.path.join(ROOT, f"{_book_dir(h['ws'])}/index.json")
         if not os.path.exists(_ip):                       # 书还没入库：没有章节条目可核
             continue
@@ -209,6 +241,12 @@ def merge_back(holds: list[dict], main_ref: str = "origin/main") -> bool:
             sh("git", "merge", "--abort")
         return r.returncode == 0
     paths = held_paths(["HEAD", main_ref], holds) + [f"{_book_dir(h['ws'])}/index.json" for h in holds] + [f"{_book_dir(h['ws']).rsplit('/', 1)[0]}/manifest.json" for h in holds]
+    # 整本不带的新书：合并那边（pin 上套暂缓后的提交）把整个书根删了，合回 dev 时书根下所有文件都要从 dev 还原（entity、lineage、其他版本…）
+    for h in holds:
+        if whole_book_held(h, main_ref):
+            root = _book_root(h["ws"])
+            paths += [n for n in sh("git", "ls-tree", "-r", "--name-only", "HEAD", root + "/").stdout.split("\n") if n]
+    paths = sorted(set(paths))
     sh("git", "merge", "-q", "--no-commit", "--no-ff", main_ref)
     for p in paths:
         if sh("git", "cat-file", "-e", f"HEAD:{p}").returncode == 0:

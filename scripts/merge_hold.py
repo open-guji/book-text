@@ -205,8 +205,7 @@ def merge_back(holds: list[dict], main_ref: str = "origin/main") -> bool:
     if left:
         sh("git", "merge", "--abort")
         return False
-    if sh("git", "add", "-A", *paths).returncode:
-        sh("git", "merge", "--abort")
-        return False
+    # 不再 git add 这些路径：上面的 checkout／rm 已同时改了暂存区和工作区；对「工作区和暂存区都没有」的路径（main 有、dev 没有
+    # 的暂缓册文件被 rm 掉、book 根没有 manifest.json）git add 会报 pathspec 不匹配，把整个合回判成失败（12-28 查出，测试里就是红的）。
     r = sh("git", "commit", "-q", "-m", "每日合并：把 main 合回 dev（暂缓册保留 dev 现有内容）")
     return r.returncode == 0

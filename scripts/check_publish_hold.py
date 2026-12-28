@@ -28,6 +28,13 @@ def _date(s):
         return None
 
 
+def _sparse(root):
+    """root 是稀疏检出（单书 worktree）吗：是则别的书的目录不在是正常的。"""
+    import subprocess
+    r = subprocess.run(["git", "-C", root, "sparse-checkout", "list"], capture_output=True, text=True)
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def entry_dir(root, book):
     for kind in ("Book", "Work"):
         d = os.path.join(root, kind, book[-3], book[-2], book[-1], book) if len(book) >= 3 else None
@@ -81,6 +88,8 @@ def check(root=ROOT):
                 bad.append(f"{tag}：重复（{b} 册 {v}）")
             seen.add((b, v))
             ed = entry_dir(root, b)
+            if ed is None and _sparse(root):
+                continue            # 稀疏检出（swap／land 的单书 worktree）里别的书目录本来不在：只查格式，目录和册文件在全量检出时查
             if ed is None:
                 bad.append(f"{tag}：书 {b} 在仓里没有目录")
             elif not has_vol(ed, v):

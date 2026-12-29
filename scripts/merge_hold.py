@@ -177,6 +177,44 @@ def whole_book_held(h: dict, main_ref: str = "origin/main") -> bool:
     return bool(keys) and keys <= set(h["vols"])
 
 
+def _index_theirs_only_held(path: str, vols: list[str]) -> bool:
+    """冲突中的 index.json：main 这边相对共同祖先的改动是否只在暂缓册的章节条目里（是的话取本班的版本不丢 main 的东西）。"""
+    st = [sh("git", "show", f":{i}:{path}") for i in (1, 2, 3)]        # 1=共同祖先 2=本班 3=main
+    if any(r.returncode for r in st):
+        return False
+    base, ours, theirs = (json.loads(r.stdout) for r in st)
+    key = lambda c: str(c.get("file") or c.get("n"))                     # noqa: E731
+    bm, om, tm = ({key(c): c for c in d.get("chapters", [])} for d in (base, ours, theirs))
+    for k in set(bm) | set(tm):
+        if k not in vols and tm.get(k) != bm.get(k) and tm.get(k) != om.get(k):
+            return False
+    return all(theirs.get(k) in (base.get(k), ours.get(k))
+               for k in (set(base) | set(theirs)) - {"chapters", "total_chapters"})
+
+
+def resolve_held_conflicts(conflicted: list[str], holds: list[dict], main_ref: str = "origin/main") -> list[str]:
+    """合 main 进本班时暂缓册的冲突：结果反正由 ``apply_hold`` 盖掉，这里先按同一规则解开。返回解开的路径。
+    册文件取 main 版（main 没有就删）；index.json 只有在 main 的改动全落在暂缓册条目里时取本班版本，别的冲突照旧留给人看。
+    （12-29 康熙 05 暂缓、钉点改过 05，上一班的合并提交又把 05 改回 main 版，下一班合 main 冲突、整班没合。）"""
+    done = []
+    held = set(held_paths(["HEAD", main_ref], holds))
+    for p in conflicted:
+        if p not in held:
+            continue
+        if sh("git", "cat-file", "-e", f"{main_ref}:{p}").returncode == 0:
+            sh("git", "checkout", main_ref, "--", p, check=True)
+        else:
+            sh("git", "rm", "-q", "-f", "--", p, check=True)
+        done.append(p)
+    for h in holds:
+        p = f"{_book_dir(h['ws'])}/index.json"
+        if p in conflicted and _index_theirs_only_held(p, h["vols"]):
+            sh("git", "checkout", "--ours", "--", p, check=True)
+            sh("git", "add", "--", p, check=True)
+            done.append(p)
+    return done
+
+
 def apply_hold(holds: list[dict], main_ref: str = "origin/main") -> list[str]:
     """在工作区（已切到钉住的提交并合入 main）把暂缓册改回 main 版并提交。返回改动的路径。"""
     if not holds:

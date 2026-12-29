@@ -172,6 +172,11 @@ def main() -> int:
         r = sh("git", "merge", "--no-ff", "-q", "origin/main", "-m", "每日合并：先合入 main 的新提交")
         if r.returncode:
             conflicted = sh("git", "diff", "--name-only", "--diff-filter=U").stdout.split()
+            # 暂缓册的冲突先解开（下面 apply_hold 反正改回 main 版）
+            freed = merge_hold.resolve_held_conflicts(conflicted, merge_hold.load_holds_union(pin))
+            if freed:
+                print(f"ⓘ 暂缓册的冲突按暂缓规则解开 {len(freed)} 个文件：" + "、".join(freed[:20]))
+                conflicted = [x for x in conflicted if x not in freed]
             # char.json 逐格重放（2026-11-10 ZM 提议：以 main 为底，不用 dev 覆盖 main；真冲突取 main 并列清单）
             sys.path.insert(0, os.path.join(ROOT, "scripts", "book-text"))
             from char_replay import replay

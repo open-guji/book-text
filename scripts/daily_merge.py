@@ -6,6 +6,7 @@
     python3 scripts/daily_merge.py --no-merge   # 只开／更新 PR，不合
     python3 scripts/daily_merge.py --dry-run    # 只报 dev 比 main 多了什么
 
+全套合并还要求 dev 上有本放行号的人裁核对结果（见 ``ruling_check_problem``）。
 步骤（2026-12-23 起「钉提交」：整班只用一个放行过的提交，中途 dev 再有新提交不受影响，留给下一班）：
   0. 钉哪个提交：`--pin <sha>`／环境变量 GUJI_MERGE_PIN／标签 `merge-approved`（复查方放行时
      `git push -f origin <sha>:refs/tags/merge-approved`）；全套合并没有放行记录就不合、退出码 1 报警。
@@ -65,13 +66,117 @@ def gh(*args, retries=4, wait=20):
 
 STALE_DAYS = 3
 
+RULING_CHECK = "scripts/ruling_check.json"
+HOLD_SINCE = "scripts/ruling_hold_since.json"     # 因人裁违例扣着的册从哪天起扣（本脚本维护）
 
-def _age_days(path):
-    """清单存在了几天：取 git 里最早加入这个文件的提交时间；没进 git 就返回 None。"""
-    r = subprocess.run(["git", "log", "--diff-filter=A", "--format=%ct", "--", path],
-                       capture_output=True, text=True)
-    ts = [int(x) for x in r.stdout.split() if x.isdigit()]
-    return (time.time() - min(ts)) / 86400 if ts else None
+
+def ruling_check_problem(text: str | None, pin: str) -> str:
+    """本放行号有没有过“改字盖掉人裁”的核对（GM 12-29）；"" ＝核过了，否则是原因（整班不合）。
+    违例本身不停整班，由 ``ruling_holds`` 把那几册留在 main 现状。
+
+    核对工具在 guji-manager：``python -m guji_manager.ops.ruling_guard --repo <本仓> --head <放行号> --out scripts/ruling_check.json``
+    （要中心库只读令牌，本工作流没有，所以只认它写好、推到 dev 的结果）。要改得和用户裁定不一样，
+    在 ``scripts/ruling_override_sources.tsv`` 登记更晚的用户原话出处后重跑。
+    """
+    if not text:
+        return f"dev 上没有 {RULING_CHECK}"
+    try:
+        res = json.loads(text)
+        head, bad = res["head"], res["violations"]
+        # 扣册按条目 id 找目录；不能拿 ws 顶替（beixing-guben、youxue-aotou 的 ws 不是条目 id，会一个文件没扣、违例照进 main）
+        if any(not x.get("book") or not x.get("vol") for x in bad):
+            return f"{RULING_CHECK} 有违例没写明哪本（book）哪册；用新版 guji-manager ops/ruling_guard 重出"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return f"{RULING_CHECK} 读不懂"
+    if head != pin:
+        return f"{RULING_CHECK} 核的是 {str(head)[:9]}，不是本放行号 {pin[:9]}"
+    return ""
+
+
+def ruling_holds(text: str | None, holds: list) -> list[dict]:
+    """暂缓名单 ∪ 违例所在册（按书合并）。``text`` 要先过 ``ruling_check_problem``；None＝原样返回。"""
+    out = [{**h, "vols": list(h["vols"])} for h in holds]
+    if not text:
+        return out
+    by_ws = {h["ws"]: h for h in out}
+    for x in json.loads(text)["violations"]:
+        book, vol = x["book"], x["vol"]
+        h = by_ws.get(book)
+        if h is None:
+            h = by_ws[book] = {"ws": book, "vols": [], "why": "改字与用户裁定不同", "by": "ruling_guard",
+                               "until": "改回裁定字或登记用户原话出处后重跑 ruling_guard"}
+            out.append(h)
+        if vol not in h["vols"]:
+            h["vols"].append(vol)
+            if "改字与用户裁定不同" not in h["why"]:
+                h["why"] += "；另因改字与用户裁定不同扣册（见下）"
+    return out
+
+
+def ruling_keys(text: str | None) -> list[str]:
+    """违例所在的册，``条目id/册``。"""
+    return sorted({f"{x['book']}/{x['vol']}" for x in json.loads(text)["violations"]}) if text else []
+
+
+def ruling_leaks(keys: list[str], pin: str) -> list[str]:
+    """扣册之后复核：违例册在钉点里要找得到正文文件，且本班树里和 main 一样。对不上＝没扣住，整班不能合。"""
+    out = []
+    for k in keys:
+        book, vol = k.split("/", 1)
+        path = f"{merge_hold._book_dir(book)}/{vol}.char.json"
+        if sh("git", "cat-file", "-e", f"{pin}:{path}").returncode or sh("git", "diff", "--quiet", "origin/main", "HEAD", "--", path).returncode:
+            out.append(k)
+    return out
+
+
+def hold_since(old_text: str | None, keys: list[str], today: str) -> dict[str, str]:
+    """本班扣着的册 → 起扣日（沿用 main 上记的，新扣的记今天；不再扣的去掉）。"""
+    try:
+        old = json.loads(old_text or "{}")
+    except ValueError:
+        old = {}
+    return {k: old.get(k) or today for k in keys}
+
+
+def hold_days_note(since: dict[str, str], today: str) -> str:
+    if not since:
+        return ""
+    lines = []
+    for k, d in sorted(since.items()):
+        n = (dt.date.fromisoformat(today) - dt.date.fromisoformat(d)).days
+        line = f"{k}：已扣 {n} 天（{d} 起）"
+        lines.append(f"- **{line}，超过 2 天，请那条书线处理**" if n > 2 else f"- {line}")
+    return "**因改字与用户裁定不同扣着的册（发给那条书线：改回裁定字，或登记用户原话出处）：**\n" + "\n".join(lines) + "\n"
+
+
+def _held(x: dict, holds) -> bool:
+    return any(h.get("ws") == (x.get("book") or x.get("ws")) and x.get("vol") in (h.get("vols") or ()) for h in holds)
+
+
+def ruling_check_notes(text: str | None, holds: list | tuple = ()) -> str:
+    """闸放过或只列出的格，写进日志和 PR 正文（CV0 12-29 条件）：带出处放过、暂缓册略过、已登记、认不定、删掉的裁定格。"""
+    try:
+        res = json.loads(text or "")
+    except ValueError:
+        return ""
+    groups = [
+        ("带用户原话出处放过", res.get("overridden"), "source"),
+        ("改字与用户裁定不同（所在册本班保持 main 版，不进 main）", [x for x in res.get("violations") or [] if _held(x, holds)], None),
+        ("已登记（已核／暂缓）只列不挡", res.get("listed"), "why"),
+        ("认不定是本人裁的，只列不挡", res.get("unverified"), "why"),
+        ("用户裁过、本批删掉的格", res.get("deleted_ruled_cells"), None),
+    ]
+    out = []
+    for title, rows, extra in groups:
+        if not rows:
+            continue
+        lines = [f"- {x.get('ws')} 册{x.get('vol')} u{x.get('u')}：裁定「{x.get('want')}」"
+                 + (f"改成「{x.get('got')}」" if x.get("got") is not None else "")
+                 + (f"（{x[extra]}）" if extra and x.get(extra) else "") for x in rows[:60]]
+        if len(rows) > 60:
+            lines.append(f"- …另 {len(rows) - 60} 格见 {RULING_CHECK}")
+        out.append(f"**{title}（{len(rows)} 格）：**\n" + "\n".join(lines))
+    return "\n\n".join(out) + ("\n" if out else "")
 
 
 def char_edits_report() -> str:
@@ -164,6 +269,13 @@ def main() -> int:
     if not files:
         print("dev 与 main 内容一样，今天不用合")
         return 0
+    r = sh("git", "show", f"origin/dev:{RULING_CHECK}")
+    checked = r.stdout if not r.returncode else None
+    why = ruling_check_problem(checked, pin)
+    if why:
+        print(f"{'ⓘ' if a.no_merge else '✗'} 人裁核对没过：{why}")
+        if not a.no_merge:
+            return 1
 
     sh("git", "checkout", "-q", "-B", "merge-work", pin, check=True)
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")
@@ -173,7 +285,7 @@ def main() -> int:
         if r.returncode:
             conflicted = sh("git", "diff", "--name-only", "--diff-filter=U").stdout.split()
             # 暂缓册的冲突先解开（下面 apply_hold 反正改回 main 版）
-            freed = merge_hold.resolve_held_conflicts(conflicted, merge_hold.load_holds_union(pin))
+            freed = merge_hold.resolve_held_conflicts(conflicted, ruling_holds(None if why else checked, merge_hold.load_holds_union(pin)))
             if freed:
                 print(f"ⓘ 暂缓册的冲突按暂缓规则解开 {len(freed)} 个文件：" + "、".join(freed[:20]))
                 conflicted = [x for x in conflicted if x not in freed]
@@ -202,7 +314,7 @@ def main() -> int:
             sh("git", "commit", "-q", "--no-edit", check=True)
         print("已合入 main 的新提交")
 
-    holds = merge_hold.load_holds_union(pin)       # 钉住的提交里的名单 ∪ dev 现头的名单：撤销要进 pin 才生效，新加立刻生效（12-28 GM2）；缺 why／by／until 的条目直接报错、不合
+    holds = ruling_holds(None if why else checked, merge_hold.load_holds_union(pin))       # 钉住的提交里的名单 ∪ dev 现头的名单：撤销要进 pin 才生效，新加立刻生效（12-28 GM2）；缺 why／by／until 的条目直接报错、不合
     if holds:
         held_files = merge_hold.apply_hold(holds, "origin/main")
         print(f"ⓘ 暂缓册 {len(holds)} 条：{len(held_files)} 个文件保持 main 版，本班不合：" + "；".join(
@@ -215,6 +327,27 @@ def main() -> int:
         sh("git", "add", "publish-hold.json", check=True)
         sh("git", "commit", "-q", "-m", "每日合并：publish-hold 删去 main 没有的册行：" + "，".join(f"{b}/{v}" for b, v in _pruned), check=True)
         print(f"ⓘ publish-hold 删去 {len(_pruned)} 行（册不在这棵树里）：" + "，".join(f"{b}/{v}" for b, v in _pruned))
+
+    keys = ruling_keys(None if why else checked)
+    ruling_notes = ""
+    if not why:
+        leaks = ruling_leaks(keys, pin)
+        if leaks:
+            print("✗ 违例册没扣住（正文文件找不到或仍和 main 不同），本班不合：" + "、".join(leaks))
+            return 1
+        r = sh("git", "show", f"origin/main:{HOLD_SINCE}")
+        old = r.stdout if not r.returncode else None
+        since = hold_since(old, keys, today)
+        if since or old:
+            with open(os.path.join(ROOT, HOLD_SINCE), "w", encoding="utf-8") as f:
+                json.dump(since, f, ensure_ascii=False, indent=1)
+                f.write("\n")
+            sh("git", "add", HOLD_SINCE, check=True)
+            if sh("git", "diff", "--cached", "--quiet", "--", HOLD_SINCE).returncode:
+                sh("git", "commit", "-q", "-m", "每日合并：记因人裁违例扣册的起始日", check=True)
+        ruling_notes = "\n".join(x for x in (hold_days_note(since, today), ruling_check_notes(checked, holds)) if x)
+    if ruling_notes:
+        print(ruling_notes)
 
     sh(PY, "scripts/book-text/build_texts_index.py", "--root", ".", check=True)
     if sh("git", "status", "--porcelain", "--", "index/texts").stdout.strip():
@@ -235,6 +368,7 @@ def main() -> int:
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()
     body = (f"每日 dev→main 合并（{today}，`scripts/daily_merge.py`）。\n\n提交：\n```\n{log[:6000]}\n```\n\n"
             f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}"
+            + (f"\n{ruling_notes[:12000]}" if ruling_notes else "")
             + ("\n**暂缓册（本班保持 main 版，不合；撤销＝删 scripts/merge_hold.json 里的条目）：**\n" + "\n".join(
                 f"- {h['ws']} 册 {','.join(h['vols'])}：{h['why']}；{h['by']} 加；撤销条件：{h['until']}" for h in holds) + "\n" if holds else ""))
     prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{branch}")

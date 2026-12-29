@@ -67,6 +67,7 @@ def gh(*args, retries=4, wait=20):
 STALE_DAYS = 3
 
 RULING_CHECK = "scripts/ruling_check.json"
+HOLD_SINCE = "scripts/ruling_hold_since.json"     # 因人裁违例扣着的册从哪天起扣（本脚本维护）
 
 
 def ruling_check_problem(text: str | None, pin: str) -> str:
@@ -82,8 +83,9 @@ def ruling_check_problem(text: str | None, pin: str) -> str:
     try:
         res = json.loads(text)
         head, bad = res["head"], res["violations"]
-        if any(not (x.get("book") or x.get("ws")) or not x.get("vol") for x in bad):
-            return f"{RULING_CHECK} 有违例没写明哪本哪册"
+        # 扣册按条目 id 找目录；不能拿 ws 顶替（beixing-guben、youxue-aotou 的 ws 不是条目 id，会一个文件没扣、违例照进 main）
+        if any(not x.get("book") or not x.get("vol") for x in bad):
+            return f"{RULING_CHECK} 有违例没写明哪本（book）哪册；用新版 guji-manager ops/ruling_guard 重出"
     except (ValueError, KeyError, TypeError, AttributeError):
         return f"{RULING_CHECK} 读不懂"
     if head != pin:
@@ -98,7 +100,7 @@ def ruling_holds(text: str | None, holds: list) -> list[dict]:
         return out
     by_ws = {h["ws"]: h for h in out}
     for x in json.loads(text)["violations"]:
-        book, vol = x.get("book") or x.get("ws"), x["vol"]
+        book, vol = x["book"], x["vol"]
         h = by_ws.get(book)
         if h is None:
             h = by_ws[book] = {"ws": book, "vols": [], "why": "改字与用户裁定不同", "by": "ruling_guard",
@@ -109,6 +111,42 @@ def ruling_holds(text: str | None, holds: list) -> list[dict]:
             if "改字与用户裁定不同" not in h["why"]:
                 h["why"] += "；另因改字与用户裁定不同扣册（见下）"
     return out
+
+
+def ruling_keys(text: str | None) -> list[str]:
+    """违例所在的册，``条目id/册``。"""
+    return sorted({f"{x['book']}/{x['vol']}" for x in json.loads(text)["violations"]}) if text else []
+
+
+def ruling_leaks(keys: list[str], pin: str) -> list[str]:
+    """扣册之后复核：违例册在钉点里要找得到正文文件，且本班树里和 main 一样。对不上＝没扣住，整班不能合。"""
+    out = []
+    for k in keys:
+        book, vol = k.split("/", 1)
+        path = f"{merge_hold._book_dir(book)}/{vol}.char.json"
+        if sh("git", "cat-file", "-e", f"{pin}:{path}").returncode or sh("git", "diff", "--quiet", "origin/main", "HEAD", "--", path).returncode:
+            out.append(k)
+    return out
+
+
+def hold_since(old_text: str | None, keys: list[str], today: str) -> dict[str, str]:
+    """本班扣着的册 → 起扣日（沿用 main 上记的，新扣的记今天；不再扣的去掉）。"""
+    try:
+        old = json.loads(old_text or "{}")
+    except ValueError:
+        old = {}
+    return {k: old.get(k) or today for k in keys}
+
+
+def hold_days_note(since: dict[str, str], today: str) -> str:
+    if not since:
+        return ""
+    lines = []
+    for k, d in sorted(since.items()):
+        n = (dt.date.fromisoformat(today) - dt.date.fromisoformat(d)).days
+        line = f"{k}：已扣 {n} 天（{d} 起）"
+        lines.append(f"- **{line}，超过 2 天，请那条书线处理**" if n > 2 else f"- {line}")
+    return "**因改字与用户裁定不同扣着的册（发给那条书线：改回裁定字，或登记用户原话出处）：**\n" + "\n".join(lines) + "\n"
 
 
 def _held(x: dict, holds) -> bool:
@@ -290,7 +328,24 @@ def main() -> int:
         sh("git", "commit", "-q", "-m", "每日合并：publish-hold 删去 main 没有的册行：" + "，".join(f"{b}/{v}" for b, v in _pruned), check=True)
         print(f"ⓘ publish-hold 删去 {len(_pruned)} 行（册不在这棵树里）：" + "，".join(f"{b}/{v}" for b, v in _pruned))
 
-    ruling_notes = ruling_check_notes(checked, holds) if not why else ""
+    keys = ruling_keys(None if why else checked)
+    ruling_notes = ""
+    if not why:
+        leaks = ruling_leaks(keys, pin)
+        if leaks:
+            print("✗ 违例册没扣住（正文文件找不到或仍和 main 不同），本班不合：" + "、".join(leaks))
+            return 1
+        r = sh("git", "show", f"origin/main:{HOLD_SINCE}")
+        old = r.stdout if not r.returncode else None
+        since = hold_since(old, keys, today)
+        if since or old:
+            with open(os.path.join(ROOT, HOLD_SINCE), "w", encoding="utf-8") as f:
+                json.dump(since, f, ensure_ascii=False, indent=1)
+                f.write("\n")
+            sh("git", "add", HOLD_SINCE, check=True)
+            if sh("git", "diff", "--cached", "--quiet", "--", HOLD_SINCE).returncode:
+                sh("git", "commit", "-q", "-m", "每日合并：记因人裁违例扣册的起始日", check=True)
+        ruling_notes = "\n".join(x for x in (hold_days_note(since, today), ruling_check_notes(checked, holds)) if x)
     if ruling_notes:
         print(ruling_notes)
 

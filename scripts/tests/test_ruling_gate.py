@@ -15,12 +15,12 @@ def test_only_a_readable_check_of_this_pin_passes():
     assert "没有" in D.ruling_check_problem(None, PIN)
     assert "读不懂" in D.ruling_check_problem("{", PIN)
     assert "不是本放行号" in D.ruling_check_problem(ok, "b" * 40)
-    assert "哪本哪册" in D.ruling_check_problem(json.dumps({"head": PIN, "violations": [{"u": 1}]}), PIN)
+    assert "哪本（book）哪册" in D.ruling_check_problem(json.dumps({"head": PIN, "violations": [{"u": 1}]}), PIN)
 
 
 def test_violating_volume_is_held_and_others_go_through():
-    text = json.dumps({"head": PIN, "violations": [{"ws": "w", "vol": "002", "u": 7}, {"ws": "short", "book": "bk", "vol": "01", "u": 1},
-                                                   {"ws": "w", "vol": "001", "u": 8}]})
+    text = json.dumps({"head": PIN, "violations": [{"ws": "w", "book": "w", "vol": "002", "u": 7}, {"ws": "short", "book": "bk", "vol": "01", "u": 1},
+                                                   {"ws": "w", "book": "w", "vol": "001", "u": 8}]})
     old = [{"ws": "w", "vols": ["001"], "why": "停收", "by": "x", "until": "y"}]
     got = {h["ws"]: h["vols"] for h in D.ruling_holds(text, old)}
     assert got == {"w": ["001", "002"], "bk": ["01"]} and old[0]["vols"] == ["001"]      # 不改原名单
@@ -46,9 +46,15 @@ def test_hold_really_reverts_only_that_volume(tmp_path, monkeypatch):
     git("add", "-A"); git("commit", "-qm", "base"); git("checkout", "-q", "-b", "dev")
     write(f"{base}/001.char.json", "new1"); write(f"{base}/002.char.json", "new2")
     git("commit", "-qam", "dev")
-    D.merge_hold.apply_hold(D.ruling_holds(json.dumps({"violations": [{"ws": "wsabc", "vol": "002"}]}), []), "main")
+    pin = subprocess.run(["git", "rev-parse", "dev"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    git("update-ref", "refs/remotes/origin/main", "main")
+    monkeypatch.setattr(D, "ROOT", root)
+    assert D.ruling_leaks(["wsabc/002"], pin) == ["wsabc/002"]           # 没套暂缓：违例还在树里，要拦下
+    D.merge_hold.apply_hold(D.ruling_holds(json.dumps({"violations": [{"ws": "wsabc", "book": "wsabc", "vol": "002"}]}), []), "main")
     read = lambda n: open(os.path.join(root, base, n), encoding="utf-8").read()  # noqa: E731
     assert (read("001.char.json"), read("002.char.json")) == ("new1", "old2")
+    assert D.ruling_leaks(["wsabc/002"], pin) == []
+    assert D.ruling_leaks(["beixing-guben/002"], pin) == ["beixing-guben/002"]     # 拿工作区短名当条目 id：找不到文件，不算扣住
 
 
 def test_passed_and_listed_cells_show_up_in_notes():
@@ -62,3 +68,16 @@ def test_passed_and_listed_cells_show_up_in_notes():
         assert f"u{u}：" in notes
     assert "cmsg_abc" in notes and "u1：" not in D.ruling_check_notes(text)   # 没扣册就不说扣了
     assert D.ruling_check_notes(None) == ""
+
+
+def test_missing_book_stops_the_whole_shift():
+    """反例（CV0 来信 #223）：结果里没有 book、ws 又不是条目 id 时，以前报“核过了”、一个文件没扣、违例照进 main。"""
+    text = json.dumps({"head": PIN, "violations": [{"ws": "beixing-guben", "vol": "001", "u": 1, "want": "甲", "got": "乙"}]})
+    assert "book" in D.ruling_check_problem(text, PIN)
+
+
+def test_long_held_volumes_are_bolded():
+    since = D.hold_since(json.dumps({"bk/01": "2026-12-20", "bk/02": "2026-12-28"}), ["bk/01", "bk/03"], "2026-12-29")
+    assert since == {"bk/01": "2026-12-20", "bk/03": "2026-12-29"}
+    note = D.hold_days_note(since, "2026-12-29")
+    assert "**bk/01：已扣 9 天" in note and "- bk/03：已扣 0 天" in note and D.hold_days_note({}, "2026-12-29") == ""

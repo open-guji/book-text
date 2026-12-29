@@ -7,6 +7,8 @@
 
 只跟「同一格、只换了字」的改动：旧校验字＝改字前这格的字、u 没变。增删字、格号移位、本来就对不上的
 不动，逐条列出并退出码 1（交标点、专名负责人，或先跑 char_edits.py uid）。只改校验字和版本号，不动正文。
+相邻两格以上的新字都是邻近格（±2）的旧字，按整段错位处理：整册不写（字挪格时 u 不动，重算校验字会把标点挂错）。
+某一线有要人看的、或升版失败，这一线的文件原样不动。
 打印的「版本记录:」行要放进提交信息。
 """
 from __future__ import annotations
@@ -25,6 +27,7 @@ import cell_uid as CU  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 NOTE = "改字后同步校验字"
+NAMES = {"punct": "标点", "entity": "专名", "annotation": "标注", "index": "目录版本号"}
 
 
 def _git(root, *args):
@@ -56,6 +59,17 @@ class Cells:
         if self.uo.get(a) is None and self.un.get(a) is None:
             return self.same_order
         return self.uo.get(a) == self.un.get(a)
+
+    def misaligned(self):
+        """整段错位：相邻两格以上改了字，且新字＝邻近格（±2）的旧字（如汉书 cc43a111b4 一行整体挪一格）。"""
+        hit = set()
+        for i, a in enumerate(self.order):
+            now = self.new[a]
+            if a not in self.old or self.old[a] == now or "□" in (self.old[a], now):
+                continue                               # 认不出→认出（如叠字 騑騑）不算挪格
+            if any(0 <= j < len(self.order) and self.old.get(self.order[j]) == now for j in (i - 2, i - 1, i + 1, i + 2)):
+                hit.add(i)
+        return [self.order[i] for i in sorted(hit) if i - 1 in hit or i + 1 in hit]
 
     def segment(self, item):
         """带 anchor{start,end}＋text 的条目：返回 (该写的新 text 或 None, 对不上但不能机器改的说明或 None)。"""
@@ -146,31 +160,46 @@ def one(root, base, rel, write):
         raise SystemExit(f"读不到 {base}:{rel}：{old_text.stderr.strip()[-200:]}")
     char = OV.load_json(os.path.join(vdir, name))
     cells = Cells(json.loads(old_text.stdout), char)
+    found = {}
+    for line, path in side.items():
+        data = OV.load_json(path)
+        if line == "punct":
+            found[line] = (data, *fix_punct(cells, data))
+        else:
+            found[line] = (data, *fix_entity(cells, data, "entities" if line == "entity" else "annotations"))
+    shifted = cells.misaligned()
+    # 换包那类提交格号挪了但伴生层已按对照表平移好，没有要跟的就不吭声
+    if shifted and any(n or bad for _d, n, bad in found.values()):
+        return {}, [f"疑似整段错位 {len(shifted)} 格（{'、'.join(shifted[:4])}…），整册没写，请看图后手改或重标"]
     todo, left = {}, []
     if fix_index(vdir, stem, char.get("version"), write):
         todo["index"] = 1
     for line, path in side.items():
-        data = OV.load_json(path)
-        if line == "punct":
-            n, bad = fix_punct(cells, data)
-        else:
-            n, bad = fix_entity(cells, data, "entities" if line == "entity" else "annotations")
+        data, n, bad = found[line]
         left += bad
-        if n:
-            todo[line] = n
-            if write:
-                (dump_annotation if line == "annotation" else OV.dump_json)(path, data)
-    if write:
-        for line in ("punct", "entity"):
-            if line not in todo:
-                continue
-            r = subprocess.run([sys.executable, os.path.join(HERE, "bump_original.py"), vdir, "--line", line,
-                                "--level", "patch", "--chapter", stem, "--note", NOTE],
-                               capture_output=True, text=True, encoding="utf-8")
-            if r.stdout.strip():
-                print(r.stdout.strip())
-            if r.returncode:
-                left.append(f"{line} 线升版失败：{(r.stderr or r.stdout).strip()[-300:]}")
+        if not n:
+            continue
+        if bad:
+            left.append(f"{NAMES[line]}线另有 {n} 处能跟的也没写（这一线有要人看的，改完一起升版）")
+            continue
+        todo[line] = n
+        if not write:
+            continue
+        with open(path, "rb") as f:
+            before = f.read()
+        (dump_annotation if line == "annotation" else OV.dump_json)(path, data)
+        if line == "annotation":
+            continue
+        r = subprocess.run([sys.executable, os.path.join(HERE, "bump_original.py"), vdir, "--line", line,
+                            "--level", "patch", "--chapter", stem, "--note", NOTE],
+                           capture_output=True, text=True, encoding="utf-8")
+        if r.returncode:
+            with open(path, "wb") as f:
+                f.write(before)
+            del todo[line]
+            left.append(f"{NAMES[line]}线升版失败，文件已还原：{(r.stderr or r.stdout).strip()[-300:]}")
+        elif r.stdout.strip():
+            print(r.stdout.strip())
     return todo, left
 
 
@@ -185,8 +214,7 @@ def main(argv=None):
         todo, left = one(a.root, a.base, rel, write=not a.check)
         if todo:
             total += sum(todo.values())
-            names = {"punct": "标点", "entity": "专名", "annotation": "标注", "index": "目录版本号"}
-            print(f"{'要同步' if a.check else '已同步'} {rel}：" + "、".join(f"{names[k]} {v} 处" for k, v in todo.items()))
+            print(f"{'要同步' if a.check else '已同步'} {rel}：" + "、".join(f"{NAMES[k]} {v} 处" for k, v in todo.items()))
         manual += [f"{rel}：{x}" for x in left]
     for m in manual:
         print("要人看  " + m)

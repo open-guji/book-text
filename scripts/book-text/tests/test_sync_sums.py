@@ -58,3 +58,32 @@ def test_inserted_cell_is_left_to_a_person(tmp_path):
     _write(os.path.join(od, "001.char.json"), _char("天陰陽說卦", "0.1.1"))
     assert sync_sums.main(["--root", root, "--base", "HEAD"]) == 1
     assert _load(od, "001.punct.json")["punctuations"][0]["pre_char"] == "陰"
+
+
+def test_shifted_row_is_not_written(tmp_path, capsys):
+    """汉书 09 第 26 页那种：一行整体挪一格、u 不动。校验字重算会变绿但标点挂错，整册不许写。"""
+    root, od = _repo(tmp_path)
+    _write(os.path.join(od, "001.char.json"), _char("陽說卦也", "0.1.1"))
+    before = {n: _load(od, n) for n in ("001.punct.json", "001.entity.json", "index.json")}
+    assert sync_sums.main(["--root", root, "--base", "HEAD"]) == 1
+    assert {n: _load(od, n) for n in before} == before
+    assert "疑似整段错位" in capsys.readouterr().out
+
+
+def test_line_needing_a_person_is_left_whole(tmp_path):
+    """标点线有一处对不上的存量：这一线原样不动（不许改了内容不升版），专名线照跟。"""
+    root, od = _repo(tmp_path)
+    p = _load(od, "001.punct.json")
+    p["punctuations"].append({"anchor": "1:1:2", "pre_char": "昜", "mark": "。"})
+    _write(os.path.join(od, "001.punct.json"), p)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "y"], cwd=root, check=True)
+    _write(os.path.join(od, "001.char.json"), _char("隂陽説卦", "0.1.1"))
+    assert sync_sums.main(["--root", root, "--base", "HEAD"]) == 1
+    assert _load(od, "001.punct.json") == p
+    assert _load(od, "001.entity.json")["entities"][0]["text"] == "説卦"
+
+
+def test_filling_repeated_blanks_is_not_a_shift():
+    """康熙 05 162:5：□□ 认出是叠字 騑騑，不算整段挪格。"""
+    cells = sync_sums.Cells(_char("同騑□□馬", "0.1.0"), _char("同騑騑騑馬", "0.1.1"))
+    assert cells.misaligned() == []

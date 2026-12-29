@@ -6,6 +6,7 @@
     python3 scripts/daily_merge.py --no-merge   # 只开／更新 PR，不合
     python3 scripts/daily_merge.py --dry-run    # 只报 dev 比 main 多了什么
 
+全套合并还要求 dev 上有本放行号的人裁核对结果（见 ``ruling_check_problem``）。
 步骤（2026-12-23 起「钉提交」：整班只用一个放行过的提交，中途 dev 再有新提交不受影响，留给下一班）：
   0. 钉哪个提交：`--pin <sha>`／环境变量 GUJI_MERGE_PIN／标签 `merge-approved`（复查方放行时
      `git push -f origin <sha>:refs/tags/merge-approved`）；全套合并没有放行记录就不合、退出码 1 报警。
@@ -64,6 +65,32 @@ def gh(*args, retries=4, wait=20):
 
 
 STALE_DAYS = 3
+
+RULING_CHECK = "scripts/ruling_check.json"
+
+
+def ruling_check_problem(text: str | None, pin: str, holds: list | tuple = ()) -> str:
+    """本放行号有没有过“改字盖掉人裁”的核对（GM 12-29）；"" ＝过了，否则是原因。
+
+    核对工具在 guji-manager：``python -m guji_manager.ops.ruling_guard --repo <本仓> --head <放行号> --out scripts/ruling_check.json``
+    （要中心库只读令牌，本工作流没有，所以只认它写好、推到 dev 的结果）。要改得和用户裁定不一样，
+    在 ``scripts/ruling_override_sources.tsv`` 登记更晚的用户原话出处后重跑。
+    """
+    if not text:
+        return f"dev 上没有 {RULING_CHECK}"
+    try:
+        res = json.loads(text)
+        head, bad = res["head"], res["violations"]
+    except (ValueError, KeyError, TypeError):
+        return f"{RULING_CHECK} 读不懂"
+    # 暂缓册本班保持 main 版，里面的违例不挡别的书
+    bad = [x for x in bad if not any(h.get("ws") == x.get("ws") and x.get("vol") in (h.get("vols") or ()) for h in holds)]
+    if head != pin:
+        return f"{RULING_CHECK} 核的是 {str(head)[:9]}，不是本放行号 {pin[:9]}"
+    if bad:
+        return f"本班有 {len(bad)} 格改成了和用户裁定不同的字：" + "；".join(
+            f"{x.get('ws')} 册{x.get('vol')} u{x.get('u')} 裁定「{x.get('want')}」改成「{x.get('got')}」" for x in bad[:20])
+    return ""
 
 
 def _age_days(path):
@@ -164,6 +191,12 @@ def main() -> int:
     if not files:
         print("dev 与 main 内容一样，今天不用合")
         return 0
+    r = sh("git", "show", f"origin/dev:{RULING_CHECK}")
+    why = ruling_check_problem(r.stdout if not r.returncode else None, pin, merge_hold.load_holds_union(pin))
+    if why:
+        print(f"{'ⓘ' if a.no_merge else '✗'} 人裁核对没过：{why}")
+        if not a.no_merge:
+            return 1
 
     sh("git", "checkout", "-q", "-B", "merge-work", pin, check=True)
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-7))).strftime("%Y-%m-%d")

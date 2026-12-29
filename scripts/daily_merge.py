@@ -84,7 +84,7 @@ def ruling_check_problem(text: str | None, pin: str, holds: list | tuple = ()) -
     except (ValueError, KeyError, TypeError):
         return f"{RULING_CHECK} 读不懂"
     # 暂缓册本班保持 main 版，里面的违例不挡别的书
-    bad = [x for x in bad if not any(h.get("ws") == x.get("ws") and x.get("vol") in (h.get("vols") or ()) for h in holds)]
+    bad = [x for x in bad if not _held(x, holds)]
     if head != pin:
         return f"{RULING_CHECK} 核的是 {str(head)[:9]}，不是本放行号 {pin[:9]}"
     if bad:
@@ -99,6 +99,36 @@ def _age_days(path):
                        capture_output=True, text=True)
     ts = [int(x) for x in r.stdout.split() if x.isdigit()]
     return (time.time() - min(ts)) / 86400 if ts else None
+
+
+def _held(x: dict, holds) -> bool:
+    return any(h.get("ws") == x.get("ws") and x.get("vol") in (h.get("vols") or ()) for h in holds)
+
+
+def ruling_check_notes(text: str | None, holds: list | tuple = ()) -> str:
+    """闸放过或只列出的格，写进日志和 PR 正文（CV0 12-29 条件）：带出处放过、暂缓册略过、已登记、认不定、删掉的裁定格。"""
+    try:
+        res = json.loads(text or "")
+    except ValueError:
+        return ""
+    groups = [
+        ("带用户原话出处放过", res.get("overridden"), "source"),
+        ("暂缓册里的违例（本班不进 main，略过）", [x for x in res.get("violations") or [] if _held(x, holds)], None),
+        ("已登记（已核／暂缓）只列不挡", res.get("listed"), "why"),
+        ("认不定是本人裁的，只列不挡", res.get("unverified"), "why"),
+        ("用户裁过、本批删掉的格", res.get("deleted_ruled_cells"), None),
+    ]
+    out = []
+    for title, rows, extra in groups:
+        if not rows:
+            continue
+        lines = [f"- {x.get('ws')} 册{x.get('vol')} u{x.get('u')}：裁定「{x.get('want')}」"
+                 + (f"改成「{x.get('got')}」" if x.get("got") is not None else "")
+                 + (f"（{x[extra]}）" if extra and x.get(extra) else "") for x in rows[:60]]
+        if len(rows) > 60:
+            lines.append(f"- …另 {len(rows) - 60} 格见 {RULING_CHECK}")
+        out.append(f"**{title}（{len(rows)} 格）：**\n" + "\n".join(lines))
+    return "\n\n".join(out) + ("\n" if out else "")
 
 
 def char_edits_report() -> str:
@@ -192,7 +222,8 @@ def main() -> int:
         print("dev 与 main 内容一样，今天不用合")
         return 0
     r = sh("git", "show", f"origin/dev:{RULING_CHECK}")
-    why = ruling_check_problem(r.stdout if not r.returncode else None, pin, merge_hold.load_holds_union(pin))
+    checked = r.stdout if not r.returncode else None
+    why = ruling_check_problem(checked, pin, merge_hold.load_holds_union(pin))
     if why:
         print(f"{'ⓘ' if a.no_merge else '✗'} 人裁核对没过：{why}")
         if not a.no_merge:
@@ -249,6 +280,10 @@ def main() -> int:
         sh("git", "commit", "-q", "-m", "每日合并：publish-hold 删去 main 没有的册行：" + "，".join(f"{b}/{v}" for b, v in _pruned), check=True)
         print(f"ⓘ publish-hold 删去 {len(_pruned)} 行（册不在这棵树里）：" + "，".join(f"{b}/{v}" for b, v in _pruned))
 
+    ruling_notes = ruling_check_notes(checked, holds) if not why else ""
+    if ruling_notes:
+        print(ruling_notes)
+
     sh(PY, "scripts/book-text/build_texts_index.py", "--root", ".", check=True)
     if sh("git", "status", "--porcelain", "--", "index/texts").stdout.strip():
         sh("git", "add", "-A", "index/texts", check=True)
@@ -268,6 +303,7 @@ def main() -> int:
     log = sh("git", "log", "--oneline", "--no-merges", "origin/main..HEAD").stdout.strip()
     body = (f"每日 dev→main 合并（{today}，`scripts/daily_merge.py`）。\n\n提交：\n```\n{log[:6000]}\n```\n\n"
             f"`python3 scripts/local_check.py --all`：\n```\n{chk.stdout.strip()[-3000:]}\n```\n\n{char_edits_report()}"
+            + (f"\n{ruling_notes[:12000]}" if ruling_notes else "")
             + ("\n**暂缓册（本班保持 main 版，不合；撤销＝删 scripts/merge_hold.json 里的条目）：**\n" + "\n".join(
                 f"- {h['ws']} 册 {','.join(h['vols'])}：{h['why']}；{h['by']} 加；撤销条件：{h['until']}" for h in holds) + "\n" if holds else ""))
     prs = gh(f"repos/{REPO}/pulls?state=open&base=main&head=open-guji:{branch}")

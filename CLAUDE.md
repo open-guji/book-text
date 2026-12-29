@@ -15,6 +15,7 @@
 ### 流程化小改走 dev，每天合一次 main（2026-10-24 用户定）
 
 - **`dev` 分支收流程化的小改动，直接提交、不开 PR**：精校落票（cv `proof_cycle`／`republish`）、网站意见修订（`guji opinions auto`）这类机器产出、已过检查门的 0.x patch／minor 升版。
+  - **改了 `char.json` 的字，提交前跑 `python3 scripts/book-text/sync_sums.py`**（标点、专名、标注的校验字跟改并升 patch；打印的「版本记录」行放进提交信息）。漏跑时 `sync-sums` 工作流会在 dev 上补一个提交。
   - 先 `git pull --rebase origin dev` 再推；推前跑 `python3 scripts/local_check.py --dev`（对比 origin/dev，只查自己的改动，不查索引）。
   - **新书首次入库、新入库批次也走 dev**（2026-10-31 用户定）：照上面 dev 规矩直接提交，随每日合并上 main，不再单开 PR。
   - **dev 上不提交 `index/texts/`**（多个会话同时推，最容易在这个生成目录上冲突），每日合并时统一重建。

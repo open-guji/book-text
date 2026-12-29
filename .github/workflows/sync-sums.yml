@@ -1,0 +1,58 @@
+name: sync-sums
+
+# dev 上改了 char 的字，标点、专名、标注的校验字自动跟过来（合并 PR 和直接推都算），不等到每日合并才发现。
+# 只检出 scripts 和改到的版本目录，一次约一分钟。机器改不了的（增删字、格号移位）本作业标红并列出。
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'Book/**/*.char.json'
+      - 'Work/**/*.char.json'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 同步校验字并推回 dev
+        env:
+          BEFORE: ${{ github.event.before }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          set -o pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for i in 1 2 3; do
+            git fetch -q origin dev
+            git checkout -q -B dev FETCH_HEAD
+            git -c core.quotepath=false diff --no-renames --name-only --diff-filter=M "$BEFORE" HEAD -- Book Work > /tmp/all.txt
+            grep '\.char\.json$' /tmp/all.txt > /tmp/changed.txt || exit 0
+            # 只取改到的那几册（整个版本目录很大）
+            { echo '/scripts/'
+              while read -r f; do
+                d=$(dirname "$f"); s=$(basename "$f" .char.json)
+                printf '/%s/%s.*\n/%s/index.json\n/%s/manifest.json\n' "$d" "$s" "$d" "$(dirname "$d")"
+              done < /tmp/changed.txt; } | sort -u | git sparse-checkout set --no-cone --stdin
+            rc=0
+            python3 scripts/book-text/sync_sums.py --base "$BEFORE" | tee /tmp/sum.log || rc=$?
+            git diff --quiet && exit $rc
+            { printf '机器同步校验字（改字推送 %s）\n\n' "${GITHUB_SHA::9}"; grep '^版本记录' /tmp/sum.log || true; } > /tmp/msg.txt
+            git commit -qa -F /tmp/msg.txt
+            git push -q origin HEAD:dev && exit $rc
+          done
+          echo "推回 dev 三次都被别人抢先，请手动跑 scripts/book-text/sync_sums.py --base $BEFORE"
+          exit 1

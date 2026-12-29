@@ -67,7 +67,7 @@ def test_shifted_row_is_not_written(tmp_path, capsys):
     before = {n: _load(od, n) for n in ("001.punct.json", "001.entity.json", "index.json")}
     assert sync_sums.main(["--root", root, "--base", "HEAD"]) == 1
     assert {n: _load(od, n) for n in before} == before
-    assert "疑似整段错位" in capsys.readouterr().out
+    assert "疑似挪格" in capsys.readouterr().out
 
 
 def test_line_needing_a_person_is_left_whole(tmp_path):
@@ -87,3 +87,9 @@ def test_filling_repeated_blanks_is_not_a_shift():
     """康熙 05 162:5：□□ 认出是叠字 騑騑，不算整段挪格。"""
     cells = sync_sums.Cells(_char("同騑□□馬", "0.1.0"), _char("同騑騑騑馬", "0.1.1"))
     assert cells.misaligned() == []
+
+
+def test_char_moved_into_blank_is_a_shift():
+    """甲乙□丁→□甲乙丁：字挪进空格，一格就算（CV0 来信 #212）。"""
+    cells = sync_sums.Cells(_char("甲乙□丁", "0.1.0"), _char("□甲乙丁", "0.1.1"))
+    assert cells.misaligned()

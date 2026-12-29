@@ -100,6 +100,8 @@ def main():
         report(f"V2 格式校验 {t or '全仓'}", r.returncode == 0, "" if r.returncode == 0 else tail[0])
         if r.returncode != 0:
             print(r.stdout[-1500:])
+            if "F-OV-02" in r.stdout:
+                print(f"   改字后校验字没跟上，修：python3 scripts/book-text/sync_sums.py --base {args.base}")
 
     r = sh(PY, "scripts/validate-collated.py", "--root", ".", "--json")
     try:

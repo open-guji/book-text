@@ -179,6 +179,15 @@ def ruling_check_notes(text: str | None, holds: list | tuple = ()) -> str:
     return "\n\n".join(out) + ("\n" if out else "")
 
 
+def _age_days(path: str) -> float | None:
+    """这份清单进 git 到现在几天（按最近一次新增它的提交时间；同步后删掉、又新登记算新的一份）。查不到返回 None。"""
+    r = sh("git", "log", "--diff-filter=A", "--format=%ct", "--", path)
+    times = r.stdout.split()
+    if r.returncode or not times:
+        return None
+    return (time.time() - int(times[0])) / 86400
+
+
 def char_edits_report() -> str:
     """各册未清的改字清单（NNN.char-edits.json，docs/design/2026-10-改字清单.md）：每日合并 PR 里报条数。"""
     rows = []

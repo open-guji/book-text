@@ -428,7 +428,10 @@ def main() -> int:
     # 把 main 合回 dev（dev 可能已在本班运行期间前进：重取 dev 再合再推，最多 4 次；仍不行只报警，不算本班失败）
     for i in range(4):
         sh("git", "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/dev:refs/remotes/origin/dev")
-        sh("git", "checkout", "-q", "-B", "dev", "origin/dev", check=True)
+        # 重建索引会改 <书>/default/index.json 的 headings 却不提交（本班已推完、已合进 main），
+        # 工作区留着这些未提交改动会让下面的 checkout 失败（12-30、01-01 两次）；这里丢掉，dev 上的版本以 origin/dev 为准
+        sh("git", "reset", "-q", "--hard", "HEAD")
+        sh("git", "checkout", "-q", "-f", "-B", "dev", "origin/dev", check=True)
         if sh("git", "merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
             # 暂缓册：dev 上的新内容原样保留（merge_hold.merge_back）；没有暂缓册就是原来的普通合并
             if not merge_hold.merge_back(holds, "origin/main"):             # holds＝上面同一班开头读的那份，不重读
